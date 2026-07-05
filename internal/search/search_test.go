@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -518,6 +519,31 @@ func TestRunMatchesConfiguredExtensionsCaseInsensitively(t *testing.T) {
 	}
 	if filepath.Base(result.Files[0].Path) != "upper.TXT" {
 		t.Fatalf("path = %q", result.Files[0].Path)
+	}
+}
+
+func TestRunKeepsFilesWithOverlongLines(t *testing.T) {
+	root := t.TempDir()
+	long := strings.Repeat("x", 2*1024*1024) + " needle"
+	writeFile(t, filepath.Join(root, "big.org"), long+"\nneedle here\n")
+
+	result, err := Run(Options{
+		Query:     "needle",
+		Roots:     []string{root},
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1: overlong line must not drop the file", len(result.Files))
+	}
+	file := result.Files[0]
+	if file.MatchCount != 1 {
+		t.Fatalf("match count = %d, want 1 (overlong line skipped)", file.MatchCount)
+	}
+	if len(file.Snippets) != 1 || file.Snippets[0].Line != 2 {
+		t.Fatalf("snippets = %#v, want single snippet at line 2", file.Snippets)
 	}
 }
 

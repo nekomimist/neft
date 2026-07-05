@@ -3,6 +3,7 @@ package search
 import (
 	"bufio"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,10 @@ import (
 	"github.com/koron/gomigemo/embedict"
 	"github.com/koron/gomigemo/migemo"
 )
+
+// maxLineBytes bounds how much of one line is kept in memory.  Longer
+// lines are skipped instead of failing the whole file.
+const maxLineBytes = 1024 * 1024
 
 type Options struct {
 	Query            string
@@ -325,6 +330,43 @@ func compileMatchers(terms []string, caseSensitive bool) ([]*regexp.Regexp, erro
 	return matchers, nil
 }
 
+// forEachLine calls fn for every line read from r.  Lines longer than
+// maxLineBytes are delivered with tooLong=true and empty text so that
+// callers keep accurate line numbers.  fn returns false to stop early.
+func forEachLine(r io.Reader, fn func(text string, tooLong bool) bool) error {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	var line []byte
+	tooLong := false
+	for {
+		chunk, isPrefix, err := reader.ReadLine()
+		if err == io.EOF {
+			if len(line) > 0 || tooLong {
+				fn(string(line), tooLong)
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !tooLong {
+			if len(line)+len(chunk) > maxLineBytes {
+				tooLong = true
+				line = line[:0]
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if isPrefix {
+			continue
+		}
+		if !fn(string(line), tooLong) {
+			return nil
+		}
+		line = line[:0]
+		tooLong = false
+	}
+}
+
 func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSource TitleSource) (fileScan, error) {
 	file, err := os.Open(c.path)
 	if err != nil {
@@ -332,8 +374,6 @@ func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSour
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024), 1024*1024)
 	lineNumber := 0
 	count := 0
 	var snippets []LineSnippet
@@ -341,9 +381,11 @@ func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSour
 	tags := c.tags
 	foundTitle := false
 	foundFileTags := false
-	for scanner.Scan() {
+	err = forEachLine(file, func(text string, tooLong bool) bool {
 		lineNumber++
-		text := scanner.Text()
+		if tooLong {
+			return true
+		}
 		if titleSource == TitleSourceOrgTitle && !foundTitle {
 			if orgTitle, ok := orgTitleFromLine(text); ok {
 				title = orgTitle
@@ -358,7 +400,7 @@ func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSour
 		}
 		ranges, ok := matchLine(text, matchers)
 		if !ok {
-			continue
+			return true
 		}
 		count++
 		if len(snippets) < maxSnippets {
@@ -368,8 +410,9 @@ func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSour
 				Matches: ranges,
 			})
 		}
-	}
-	if err := scanner.Err(); err != nil {
+		return true
+	})
+	if err != nil {
 		return fileScan{}, err
 	}
 	c.title = title
@@ -391,12 +434,12 @@ func readCandidateMetadataForCandidate(c candidate, titleSource TitleSource) can
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024), 1024*1024)
 	foundTitle := false
 	foundFileTags := false
-	for scanner.Scan() {
-		text := scanner.Text()
+	_ = forEachLine(file, func(text string, tooLong bool) bool {
+		if tooLong {
+			return true
+		}
 		if titleSource == TitleSourceOrgTitle && !foundTitle {
 			if title, ok := orgTitleFromLine(text); ok {
 				c.title = title
@@ -409,10 +452,8 @@ func readCandidateMetadataForCandidate(c candidate, titleSource TitleSource) can
 				foundFileTags = true
 			}
 		}
-		if (titleSource == TitleSourceFilename || foundTitle) && foundFileTags {
-			break
-		}
-	}
+		return !((titleSource == TitleSourceFilename || foundTitle) && foundFileTags)
+	})
 	return c
 }
 

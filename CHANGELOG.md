@@ -34,3 +34,5 @@
 - Add a JSON protocol version to search responses; `neft.el` rejects
   output from a mismatched executable and asks for a rebuild.  Run
   `make build` after updating the package.
+- Keep files containing lines longer than 1 MiB in search results; the
+  overlong lines are skipped instead of silently dropping the file.
