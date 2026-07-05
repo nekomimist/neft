@@ -519,6 +519,30 @@
       (cancel-timer neft--timer)
       (setq neft--timer nil))))
 
+(ert-deftest neft-after-change-flattens-multiline-insertions ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-empty)
+    (goto-char (marker-position neft--query-end))
+    (insert "abc\ndef")
+    (should (equal neft--query "abc def"))
+    (should (equal (buffer-string) "Search[i]: abc def\n\n"))
+    (when neft--timer
+      (cancel-timer neft--timer)
+      (setq neft--timer nil))))
+
+(ert-deftest neft-delete-backward-char-at-query-start-is-noop ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "ab")
+    (neft--render-empty)
+    (goto-char (marker-position neft--query-start))
+    (let ((original (buffer-string)))
+      (neft-delete-backward-char)
+      (should (equal (buffer-string) original))
+      (should (equal neft--query "ab")))))
+
 (ert-deftest neft-move-beginning-of-line-stops-at-query-start ()
   (with-temp-buffer
     (neft-mode)

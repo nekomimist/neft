@@ -42,3 +42,5 @@
   not just the first.
 - Recognize `#+title:` and `#+filetags:` only within the first 64 lines
   of a note, keeping empty-query listings fast on large notes.
+- Flatten multiline text pasted into the query row into a single line,
+  and make backward delete at the query start a quiet no-op.

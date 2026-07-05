@@ -210,9 +210,11 @@ with a prompt to rebuild the executable.")
 (defun neft-delete-backward-char ()
   "Delete backward in the query row."
   (interactive)
-  (if (neft--in-query-p)
-      (call-interactively #'delete-backward-char)
-    (user-error "Move to the search row to edit the query")))
+  (cond
+   ((not (neft--in-query-p))
+    (user-error "Move to the search row to edit the query"))
+   ((> (point) (marker-position neft--query-start))
+    (call-interactively #'delete-backward-char))))
 
 (defun neft-refresh-or-insert ()
   "Insert g in the query row, otherwise refresh results."
@@ -352,10 +354,17 @@ with a prompt to rebuild the executable.")
         (set-window-configuration configuration)
         t))))
 
-(defun neft--after-change (beg _end _len)
+(defun neft--after-change (beg end _len)
   (when (and (markerp neft--query-start)
              (>= beg (marker-position neft--query-start))
              (= (line-number-at-pos beg) 1))
+    (when (and (> end beg)
+               (save-excursion
+                 (goto-char beg)
+                 (search-forward "\n" end t)))
+      (let ((inhibit-modification-hooks t)
+            (inhibit-read-only t))
+        (subst-char-in-region beg end ?\n ?\s)))
     (save-excursion
       (goto-char (marker-position neft--query-start))
       (set-marker neft--query-end (line-end-position)))
