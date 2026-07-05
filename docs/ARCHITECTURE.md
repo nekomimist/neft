@@ -76,7 +76,8 @@ parsed as file tag filters and match case-insensitively.  Remaining text terms
 must match the same line for that line to become a snippet.  Text matching is
 case-insensitive by default and can be made case-sensitive through
 `--case-sensitive`; each text term is expanded through gomigemo before matching,
-so romanized Japanese queries can match Japanese text.  Text and tag filters
+so romanized Japanese queries can match Japanese text.  Every occurrence of
+every term on a matching line is reported as a highlight range.  Text and tag filters
 are combined with AND.  A backslash escapes tag syntax for text searches, so
 `\:tag:` searches for literal `:tag:` and `\\:tag:` searches for literal
 `\:tag:`.

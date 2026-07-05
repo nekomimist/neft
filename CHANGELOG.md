@@ -38,3 +38,5 @@
   overlong lines are skipped instead of silently dropping the file.
 - Skip unreadable search roots with a warning above the results instead
   of failing the whole search.
+- Highlight every occurrence of each search term on a matching line,
+  not just the first.

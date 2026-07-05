@@ -467,24 +467,56 @@ func readCandidateMetadataForCandidate(c candidate, titleSource TitleSource) can
 }
 
 func matchLine(text string, matchers []*regexp.Regexp) ([]Range, bool) {
-	var ranges []Range
+	var byteRanges [][2]int
 	for _, re := range matchers {
-		loc := re.FindStringIndex(text)
-		if loc == nil {
+		locs := re.FindAllStringIndex(text, -1)
+		if len(locs) == 0 {
 			return nil, false
 		}
-		ranges = append(ranges, Range{
-			Start: utf8.RuneCountInString(text[:loc[0]]),
-			End:   utf8.RuneCountInString(text[:loc[1]]),
-		})
-	}
-	sort.Slice(ranges, func(i, j int) bool {
-		if ranges[i].Start == ranges[j].Start {
-			return ranges[i].End < ranges[j].End
+		for _, loc := range locs {
+			byteRanges = append(byteRanges, [2]int{loc[0], loc[1]})
 		}
-		return ranges[i].Start < ranges[j].Start
+	}
+	sort.Slice(byteRanges, func(i, j int) bool {
+		if byteRanges[i][0] == byteRanges[j][0] {
+			return byteRanges[i][1] < byteRanges[j][1]
+		}
+		return byteRanges[i][0] < byteRanges[j][0]
 	})
-	return ranges, true
+	deduped := byteRanges[:0]
+	for i, br := range byteRanges {
+		if i == 0 || br != byteRanges[i-1] {
+			deduped = append(deduped, br)
+		}
+	}
+	return runeRanges(text, deduped), true
+}
+
+// runeRanges converts byte offset pairs into rune offsets with a single
+// pass over text instead of recounting from the start for every offset.
+func runeRanges(text string, byteRanges [][2]int) []Range {
+	needed := make(map[int]int, len(byteRanges)*2)
+	for _, br := range byteRanges {
+		needed[br[0]] = 0
+		needed[br[1]] = 0
+	}
+	offsets := make([]int, 0, len(needed))
+	for offset := range needed {
+		offsets = append(offsets, offset)
+	}
+	sort.Ints(offsets)
+	runeCount := 0
+	previous := 0
+	for _, offset := range offsets {
+		runeCount += utf8.RuneCountInString(text[previous:offset])
+		needed[offset] = runeCount
+		previous = offset
+	}
+	ranges := make([]Range, 0, len(byteRanges))
+	for _, br := range byteRanges {
+		ranges = append(ranges, Range{Start: needed[br[0]], End: needed[br[1]]})
+	}
+	return ranges
 }
 
 func displayTitle(path string) string {

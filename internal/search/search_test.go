@@ -547,6 +547,53 @@ func TestRunKeepsFilesWithOverlongLines(t *testing.T) {
 	}
 }
 
+func TestRunHighlightsEveryMatchInLine(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "multi.org"), "needle and needle again\n")
+
+	result, err := Run(Options{
+		Query:     "needle",
+		Roots:     []string{root},
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || len(result.Files[0].Snippets) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	if result.Files[0].MatchCount != 1 {
+		t.Fatalf("match count = %d, want 1 matching line", result.Files[0].MatchCount)
+	}
+	matches := result.Files[0].Snippets[0].Matches
+	want := []Range{{Start: 0, End: 6}, {Start: 11, End: 17}}
+	if !reflect.DeepEqual(matches, want) {
+		t.Fatalf("matches = %#v, want %#v", matches, want)
+	}
+}
+
+func TestRunHighlightsRepeatedJapaneseMatchesWithRuneOffsets(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "jp.org"), "検索 and 検索\n")
+
+	result, err := Run(Options{
+		Query:     "kensaku",
+		Roots:     []string{root},
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || len(result.Files[0].Snippets) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	matches := result.Files[0].Snippets[0].Matches
+	want := []Range{{Start: 0, End: 2}, {Start: 7, End: 9}}
+	if !reflect.DeepEqual(matches, want) {
+		t.Fatalf("matches = %#v, want %#v", matches, want)
+	}
+}
+
 func TestRunSkipsMissingRootsWithWarnings(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
