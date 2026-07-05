@@ -370,10 +370,16 @@ Extensions may be written with or without a leading dot."
   (unless neft-directories
     (user-error "Set `neft-directories' before using neft"))
   (cl-incf neft--generation)
-  (when (process-live-p neft--process)
-    (delete-process neft--process))
+  (neft--kill-process)
   (let* ((generation neft--generation)
-         (args (neft--process-args neft--query)))
+         (args (neft--process-args neft--query))
+         (stderr (make-pipe-process
+                  :name "neft-stderr"
+                  :buffer nil
+                  :noquery t
+                  :filter #'neft--process-filter
+                  :sentinel #'ignore)))
+    (process-put stderr 'neft-output "")
     (setq neft--process
           (make-process
            :name "neft"
@@ -381,10 +387,19 @@ Extensions may be written with or without a leading dot."
            :command (cons neft-program args)
            :noquery t
            :filter #'neft--process-filter
-           :sentinel #'neft--process-sentinel))
+           :sentinel #'neft--process-sentinel
+           :stderr stderr))
     (process-put neft--process 'neft-buffer (current-buffer))
     (process-put neft--process 'neft-generation generation)
-    (process-put neft--process 'neft-output "")))
+    (process-put neft--process 'neft-output "")
+    (process-put neft--process 'neft-stderr stderr)))
+
+(defun neft--kill-process ()
+  (when (process-live-p neft--process)
+    (let ((stderr (process-get neft--process 'neft-stderr)))
+      (delete-process neft--process)
+      (when (process-live-p stderr)
+        (delete-process stderr)))))
 
 (defun neft--process-filter (process string)
   (process-put process 'neft-output
@@ -395,13 +410,26 @@ Extensions may be written with or without a leading dot."
     (let ((buffer (process-get process 'neft-buffer))
           (output (process-get process 'neft-output))
           (generation (process-get process 'neft-generation))
-          (status (process-exit-status process)))
+          (status (process-exit-status process))
+          (stderr-output (neft--stderr-output process)))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (when (= generation neft--generation)
             (if (= status 0)
                 (neft--handle-output output)
-              (neft--render-error event output))))))))
+              (neft--render-error event (string-join
+                                         (delete "" (list stderr-output
+                                                          output))
+                                         "\n")))))))))
+
+(defun neft--stderr-output (process)
+  (let ((stderr (process-get process 'neft-stderr)))
+    (when stderr
+      (while (and (process-live-p stderr)
+                  (accept-process-output stderr 0.05)))
+      (when (process-live-p stderr)
+        (delete-process stderr)))
+    (or (and stderr (process-get stderr 'neft-output)) "")))
 
 (defun neft--process-args (query)
   (append
@@ -423,13 +451,23 @@ Extensions may be written with or without a leading dot."
               neft-directories)))
 
 (defun neft--handle-output (output)
-  (let ((result
-         (let ((json-object-type 'alist)
-               (json-array-type 'list)
-               (json-key-type 'symbol))
-           (json-read-from-string output))))
-    (setq neft--results result)
-    (neft--render-results result)))
+  (let ((result (condition-case err
+                    (neft--parse-output output)
+                  (error
+                   (neft--render-message
+                    (format "neft returned unreadable output: %s\n%s"
+                            (error-message-string err)
+                            (string-trim output)))
+                   nil))))
+    (when result
+      (setq neft--results result)
+      (neft--render-results result))))
+
+(defun neft--parse-output (output)
+  (let ((json-object-type 'alist)
+        (json-array-type 'list)
+        (json-key-type 'symbol))
+    (json-read-from-string output)))
 
 (defun neft--render-empty ()
   (let ((inhibit-read-only t)
@@ -462,9 +500,7 @@ Extensions may be written with or without a leading dot."
             (neft--insert-file file))
         (insert "No matches\n"))
       (setq neft--query query)
-      (add-text-properties (1+ (marker-position neft--query-end)) (point-max)
-                           '(read-only t
-                             front-sticky (read-only)))
+      (neft--protect-results)
       (cond
        (query-offset
         (goto-char (min (+ (marker-position neft--query-start) query-offset)
@@ -537,11 +573,22 @@ Extensions may be written with or without a leading dot."
             (add-face-text-property beg end 'neft-match-face)))))
     (add-text-properties start (point) `(neft-path ,path neft-line ,line))))
 
+(defun neft--protect-results ()
+  (add-text-properties (1+ (marker-position neft--query-end)) (point-max)
+                       '(read-only t
+                         front-sticky (read-only))))
+
+(defun neft--render-message (text)
+  (let ((inhibit-read-only t))
+    (neft--render-empty)
+    (insert text "\n")
+    (neft--protect-results)))
+
 (defun neft--render-error (event output)
-  (let ((message (string-trim (or output ""))))
-    (let ((inhibit-read-only t))
-      (neft--render-empty)
-      (insert (format "Search failed: %s\n%s\n" (string-trim event) message)))))
+  (neft--render-message
+   (format "Search failed: %s\n%s"
+           (string-trim event)
+           (string-trim (or output "")))))
 
 (provide 'neft)
 

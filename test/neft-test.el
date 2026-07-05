@@ -369,6 +369,56 @@
       (when (process-live-p process)
         (delete-process process)))))
 
+(ert-deftest neft-handle-output-renders-parse-error-read-only ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--handle-output "this is not json")
+    (should (string-match-p "unreadable output" (buffer-string)))
+    (should (string-match-p "this is not json" (buffer-string)))
+    (should-not neft--results)
+    (goto-char (point-max))
+    (should-error (insert "x") :type 'text-read-only)))
+
+(defun neft-test--run-search-with-program (script-body)
+  "Run a neft search against a shell script with SCRIPT-BODY, return buffer text."
+  (let ((script (make-temp-file "neft-program" nil ".sh"
+                                (concat "#!/bin/sh\n" script-body))))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (with-temp-buffer
+          (neft-mode)
+          (setq neft--query "")
+          (neft--render-empty)
+          (let ((neft-directories '("/tmp"))
+                (neft-program script))
+            (neft--start-search))
+          (let ((deadline (+ (float-time) 5)))
+            (while (and (< (float-time) deadline)
+                        (process-live-p neft--process))
+              (accept-process-output neft--process 0.05))
+            (while (and (< (float-time) deadline)
+                        (equal (buffer-string) "Search[i]: \n\n"))
+              (accept-process-output nil 0.05)))
+          (buffer-string))
+      (delete-file script))))
+
+(ert-deftest neft-search-failure-shows-stderr-output ()
+  (let ((text (neft-test--run-search-with-program
+               "echo boom >&2\nexit 3\n")))
+    (should (string-match-p "Search failed" text))
+    (should (string-match-p "boom" text))))
+
+(ert-deftest neft-search-keeps-stderr-out-of-results-json ()
+  (let ((text (neft-test--run-search-with-program
+               (concat "echo 'warning: noise' >&2\n"
+                       "echo '{\"query\":\"\",\"files\":"
+                       "[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\","
+                       "\"match_count\":0,\"snippets\":null}]}'\n"))))
+    (should (string-match-p "alpha" text))
+    (should-not (string-match-p "unreadable output" text))
+    (should-not (string-match-p "warning: noise" text))))
+
 (ert-deftest neft-query-markers-track-end-insertion ()
   (with-temp-buffer
     (neft-mode)

@@ -29,3 +29,5 @@
 - Fix result refreshes so point stays on the focused result instead of
   jumping to the top of the buffer; results that disappear move point to
   the query row.
+- Show executable stderr in search failure messages, and keep unreadable
+  executable output from signaling errors inside the results buffer.
