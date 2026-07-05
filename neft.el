@@ -473,14 +473,14 @@ Extensions may be written with or without a leading dot."
         (neft--goto-result old-path old-line))))))
 
 (defun neft--goto-result (path line)
-  (goto-char (point-min))
-  (let ((found nil))
-    (while (and (not found)
-                (text-property-search-forward 'neft-path path t))
-      (when (equal (get-text-property (point) 'neft-line) line)
-        (setq found t)))
-    (unless found
-      (goto-char (point-min)))))
+  (let ((position (point-min))
+        (found nil))
+    (while (and (not found) position)
+      (if (and (equal (get-text-property position 'neft-path) path)
+               (equal (get-text-property position 'neft-line) line))
+          (setq found position)
+        (setq position (next-single-property-change position 'neft-line))))
+    (goto-char (or found (marker-position neft--query-end)))))
 
 (defun neft--insert-file (file)
   (let ((path (alist-get 'path file))

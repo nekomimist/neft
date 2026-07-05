@@ -26,3 +26,6 @@
   titles.
 - Show note tags in result headings, prefer `#+filetags:` over Denote filename
   tags, and support `:tag:` filters mixed with text search terms.
+- Fix result refreshes so point stays on the focused result instead of
+  jumping to the top of the buffer; results that disappear move point to
+  the query row.
