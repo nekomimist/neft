@@ -62,6 +62,9 @@ differs from its own `neft--protocol-version` and asks the user to rebuild
 the executable.  Bump `search.ProtocolVersion` and `neft--protocol-version`
 together whenever the JSON schema or field semantics change.
 
+Metadata keywords are recognized only within the first 64 lines of a file,
+so listing recent notes does not read large notes in full.
+
 Display titles prefer the first non-empty `#+title:` metadata line by default.
 The metadata keyword is matched case-insensitively with leading whitespace
 allowed, and the value preserves case and punctuation after trimming surrounding

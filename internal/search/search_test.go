@@ -547,6 +547,34 @@ func TestRunKeepsFilesWithOverlongLines(t *testing.T) {
 	}
 }
 
+func TestRunIgnoresMetadataBeyondScanLimit(t *testing.T) {
+	root := t.TempDir()
+	var content strings.Builder
+	for range 64 {
+		content.WriteString("filler\n")
+	}
+	content.WriteString("#+title: Deep Title\n#+filetags: :deep:\nneedle\n")
+	writeFile(t, filepath.Join(root, "20260101T000000--alpha-note__file.org"), content.String())
+
+	result, err := Run(Options{
+		Query:     "needle",
+		Roots:     []string{root},
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1", len(result.Files))
+	}
+	if result.Files[0].Title != "alpha note" {
+		t.Fatalf("title = %q, want filename fallback", result.Files[0].Title)
+	}
+	if !reflect.DeepEqual(result.Files[0].Tags, []string{"file"}) {
+		t.Fatalf("tags = %#v, want filename fallback", result.Files[0].Tags)
+	}
+}
+
 func TestRunHighlightsEveryMatchInLine(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "multi.org"), "needle and needle again\n")

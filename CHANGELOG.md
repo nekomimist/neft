@@ -40,3 +40,5 @@
   of failing the whole search.
 - Highlight every occurrence of each search term on a matching line,
   not just the first.
+- Recognize `#+title:` and `#+filetags:` only within the first 64 lines
+  of a note, keeping empty-query listings fast on large notes.

@@ -389,7 +389,7 @@ with a prompt to rebuild the executable.")
                   :noquery t
                   :filter #'neft--process-filter
                   :sentinel #'ignore)))
-    (process-put stderr 'neft-output "")
+    (process-put stderr 'neft-output nil)
     (setq neft--process
           (make-process
            :name "neft"
@@ -401,7 +401,7 @@ with a prompt to rebuild the executable.")
            :stderr stderr))
     (process-put neft--process 'neft-buffer (current-buffer))
     (process-put neft--process 'neft-generation generation)
-    (process-put neft--process 'neft-output "")
+    (process-put neft--process 'neft-output nil)
     (process-put neft--process 'neft-stderr stderr)))
 
 (defun neft--kill-process ()
@@ -413,12 +413,16 @@ with a prompt to rebuild the executable.")
 
 (defun neft--process-filter (process string)
   (process-put process 'neft-output
-               (concat (process-get process 'neft-output) string)))
+               (cons string (process-get process 'neft-output))))
+
+(defun neft--process-output (process)
+  "Join the output chunks accumulated for PROCESS."
+  (apply #'concat (nreverse (process-get process 'neft-output))))
 
 (defun neft--process-sentinel (process event)
   (when (memq (process-status process) '(exit signal))
     (let ((buffer (process-get process 'neft-buffer))
-          (output (process-get process 'neft-output))
+          (output (neft--process-output process))
           (generation (process-get process 'neft-generation))
           (status (process-exit-status process))
           (stderr-output (neft--stderr-output process)))
@@ -434,12 +438,13 @@ with a prompt to rebuild the executable.")
 
 (defun neft--stderr-output (process)
   (let ((stderr (process-get process 'neft-stderr)))
-    (when stderr
+    (if (not stderr)
+        ""
       (while (and (process-live-p stderr)
                   (accept-process-output stderr 0.05)))
       (when (process-live-p stderr)
-        (delete-process stderr)))
-    (or (and stderr (process-get stderr 'neft-output)) "")))
+        (delete-process stderr))
+      (neft--process-output stderr))))
 
 (defun neft--process-args (query)
   (append
@@ -481,10 +486,16 @@ Rebuild the executable (make build) and check `neft-program'."
                    (or protocol "missing") neft--protocol-version)))))))
 
 (defun neft--parse-output (output)
-  (let ((json-object-type 'alist)
-        (json-array-type 'list)
-        (json-key-type 'symbol))
-    (json-read-from-string output)))
+  (if (fboundp 'json-parse-string)
+      (json-parse-string output
+                         :object-type 'alist
+                         :array-type 'list
+                         :null-object nil
+                         :false-object nil)
+    (let ((json-object-type 'alist)
+          (json-array-type 'list)
+          (json-key-type 'symbol))
+      (json-read-from-string output))))
 
 (defun neft--render-empty ()
   (let ((inhibit-read-only t)

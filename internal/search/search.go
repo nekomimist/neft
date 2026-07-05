@@ -21,6 +21,11 @@ import (
 // lines are skipped instead of failing the whole file.
 const maxLineBytes = 1024 * 1024
 
+// metadataLineLimit bounds how far into a file #+title: and #+filetags:
+// keywords are recognized.  Org metadata lives at the top of a note;
+// without the cap an empty query reads every note in full.
+const metadataLineLimit = 64
+
 type Options struct {
 	Query            string
 	Roots            []string
@@ -395,16 +400,18 @@ func scanFile(c candidate, matchers []*regexp.Regexp, maxSnippets int, titleSour
 		if tooLong {
 			return true
 		}
-		if titleSource == TitleSourceOrgTitle && !foundTitle {
-			if orgTitle, ok := orgTitleFromLine(text); ok {
-				title = orgTitle
-				foundTitle = true
+		if lineNumber <= metadataLineLimit {
+			if titleSource == TitleSourceOrgTitle && !foundTitle {
+				if orgTitle, ok := orgTitleFromLine(text); ok {
+					title = orgTitle
+					foundTitle = true
+				}
 			}
-		}
-		if !foundFileTags {
-			if fileTags, ok := orgFileTagsFromLine(text); ok {
-				tags = fileTags
-				foundFileTags = true
+			if !foundFileTags {
+				if fileTags, ok := orgFileTagsFromLine(text); ok {
+					tags = fileTags
+					foundFileTags = true
+				}
 			}
 		}
 		ranges, ok := matchLine(text, matchers)
@@ -445,7 +452,12 @@ func readCandidateMetadataForCandidate(c candidate, titleSource TitleSource) can
 
 	foundTitle := false
 	foundFileTags := false
+	lineNumber := 0
 	_ = forEachLine(file, func(text string, tooLong bool) bool {
+		lineNumber++
+		if lineNumber > metadataLineLimit {
+			return false
+		}
 		if tooLong {
 			return true
 		}
@@ -578,7 +590,7 @@ func (q parsedQuery) empty() bool {
 
 func parseQuery(query string) parsedQuery {
 	var parsed parsedQuery
-	for _, field := range strings.Fields(query) {
+	for field := range strings.FieldsSeq(query) {
 		if tags, ok := parseColonTags(field); ok && !strings.HasPrefix(field, `\`) {
 			parsed.tagTerms = append(parsed.tagTerms, tags...)
 			continue
