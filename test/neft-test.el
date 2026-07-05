@@ -380,6 +380,23 @@
     (goto-char (point-max))
     (should-error (insert "x") :type 'text-read-only)))
 
+(ert-deftest neft-render-results-shows-warnings-before-files ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-results
+     '((query . "")
+       (warnings . ("skipping root: stat /gone: no such file or directory"))
+       (files . (((path . "/tmp/a.org")
+                  (title . "alpha")
+                  (match_count . 0)
+                  (snippets . nil))))))
+    (goto-char (point-min))
+    (should (search-forward "Warning: skipping root" nil t))
+    (should (eq (get-text-property (match-beginning 0) 'face)
+                'neft-warning-face))
+    (should (search-forward "alpha" nil t))))
+
 (ert-deftest neft-handle-output-rejects-protocol-mismatch ()
   (with-temp-buffer
     (neft-mode)

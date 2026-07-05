@@ -50,6 +50,7 @@ type Result struct {
 	Protocol int         `json:"protocol"`
 	Query    string      `json:"query"`
 	Files    []FileMatch `json:"files"`
+	Warnings []string    `json:"warnings,omitempty"`
 }
 
 type FileMatch struct {
@@ -87,7 +88,7 @@ type fileScan struct {
 
 func Run(opts Options) (Result, error) {
 	opts = normalizeOptions(opts)
-	candidates, err := collectCandidates(opts.Roots, opts.Recursive, opts.Extensions)
+	candidates, warnings, err := collectCandidates(opts.Roots, opts.Recursive, opts.Extensions)
 	if err != nil {
 		return Result{}, err
 	}
@@ -98,6 +99,7 @@ func Run(opts Options) (Result, error) {
 			Protocol: ProtocolVersion,
 			Query:    opts.Query,
 			Files:    recentFiles(candidates),
+			Warnings: warnings,
 		}, nil
 	}
 
@@ -154,7 +156,12 @@ func Run(opts Options) (Result, error) {
 			Snippets:   snippets,
 		})
 	}
-	return Result{Protocol: ProtocolVersion, Query: opts.Query, Files: files}, nil
+	return Result{
+		Protocol: ProtocolVersion,
+		Query:    opts.Query,
+		Files:    files,
+		Warnings: warnings,
+	}, nil
 }
 
 func normalizeOptions(opts Options) Options {
@@ -193,15 +200,17 @@ func normalizeExtensions(extensions []string) []string {
 	return normalized
 }
 
-func collectCandidates(roots []string, recursive bool, extensions []string) ([]candidate, error) {
+func collectCandidates(roots []string, recursive bool, extensions []string) ([]candidate, []string, error) {
 	allowedExtensions := extensionSet(extensions)
 	seen := map[string]bool{}
 	var candidates []candidate
+	var warnings []string
 	for _, root := range roots {
 		root = filepath.Clean(root)
 		info, err := os.Stat(root)
 		if err != nil {
-			return nil, err
+			warnings = append(warnings, "skipping root: "+err.Error())
+			continue
 		}
 		if !info.IsDir() {
 			if matchesExtension(root, allowedExtensions) {
@@ -230,7 +239,7 @@ func collectCandidates(roots []string, recursive bool, extensions []string) ([]c
 		} else {
 			entries, readErr := os.ReadDir(root)
 			if readErr != nil {
-				return nil, readErr
+				return nil, nil, readErr
 			}
 			for _, entry := range entries {
 				if entry.IsDir() || !matchesExtension(entry.Name(), allowedExtensions) {
@@ -246,13 +255,13 @@ func collectCandidates(roots []string, recursive bool, extensions []string) ([]c
 			err = nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].path < candidates[j].path
 	})
-	return candidates, nil
+	return candidates, warnings, nil
 }
 
 func extensionSet(extensions []string) map[string]bool {

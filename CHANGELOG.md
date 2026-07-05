@@ -36,3 +36,5 @@
   `make build` after updating the package.
 - Keep files containing lines longer than 1 MiB in search results; the
   overlong lines are skipped instead of silently dropping the file.
+- Skip unreadable search roots with a warning above the results instead
+  of failing the whole search.

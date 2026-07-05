@@ -52,6 +52,10 @@ specified, the CLI searches `org` files.  JSON results include file path,
 display title, tags, modified time, total matching line count, snippet lines,
 line numbers, and character ranges for highlighting.
 
+Roots that cannot be read are skipped rather than failing the search; each
+skipped root is reported in a top-level `warnings` array that the Emacs UI
+renders above the results.
+
 Every response carries a top-level `protocol` field so the two halves can
 detect drift.  `neft.el` rejects responses whose `protocol` is missing or
 differs from its own `neft--protocol-version` and asks the user to rebuild

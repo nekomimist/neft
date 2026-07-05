@@ -547,6 +547,42 @@ func TestRunKeepsFilesWithOverlongLines(t *testing.T) {
 	}
 }
 
+func TestRunSkipsMissingRootsWithWarnings(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
+	missing := filepath.Join(root, "no-such-dir")
+
+	result, err := Run(Options{
+		Query:     "needle",
+		Roots:     []string{root, missing},
+		Recursive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1: %#v", len(result.Files), result.Files)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "no-such-dir") {
+		t.Fatalf("warnings = %#v", result.Warnings)
+	}
+}
+
+func TestRunAllRootsMissingReturnsWarningsNotError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+
+	result, err := Run(Options{Roots: []string{missing}, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 0 {
+		t.Fatalf("files = %d, want 0", len(result.Files))
+	}
+	if len(result.Warnings) != 1 {
+		t.Fatalf("warnings = %#v", result.Warnings)
+	}
+}
+
 func TestRunReportsProtocolVersion(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "one.org"), "needle\n")

@@ -122,6 +122,11 @@ Extensions may be written with or without a leading dot."
   "Face for highlighted matches."
   :group 'neft)
 
+(defface neft-warning-face
+  '((t :inherit warning))
+  "Face for search warnings reported by the executable."
+  :group 'neft)
+
 (defconst neft--protocol-version 1
   "JSON protocol version this package expects from the neft executable.
 Search responses carrying a different `protocol' value are rejected
@@ -501,12 +506,14 @@ Rebuild the executable (make build) and check `neft-program'."
 (defun neft--render-results (result)
   (let ((query neft--query)
         (files (alist-get 'files result))
+        (warnings (alist-get 'warnings result))
         (query-offset (and (neft--in-query-p)
                            (- (point) (marker-position neft--query-start)))))
     (let ((inhibit-read-only t)
           (old-path (get-text-property (point) 'neft-path))
           (old-line (get-text-property (point) 'neft-line)))
       (neft--render-empty)
+      (neft--insert-warnings warnings)
       (if files
           (dolist (file files)
             (neft--insert-file file))
@@ -554,6 +561,17 @@ Rebuild the executable (make build) and check `neft-program'."
           (neft--insert-snippet path snippet))
       nil)
     (unless neft-compact-result-spacing
+      (insert "\n"))))
+
+(defun neft--insert-warnings (warnings)
+  (let ((inserted nil))
+    (dolist (warning warnings)
+      (when (and (stringp warning) (not (string-empty-p warning)))
+        (insert (propertize (concat "Warning: " warning)
+                            'face 'neft-warning-face)
+                "\n")
+        (setq inserted t)))
+    (when inserted
       (insert "\n"))))
 
 (defun neft--insert-tags (tags)

@@ -52,7 +52,8 @@ Run `M-x neft`.
 
 ## Customization
 
-- `neft-directories`: roots or files to search.
+- `neft-directories`: roots or files to search.  Roots that do not exist
+  are skipped with a warning above the results.
 - `neft-file-extensions`: file extensions to search.
 - `neft-recursive`: search child directories.
 - `neft-case-sensitive`: match case sensitively by default.
