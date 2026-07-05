@@ -31,3 +31,6 @@
   the query row.
 - Show executable stderr in search failure messages, and keep unreadable
   executable output from signaling errors inside the results buffer.
+- Add a JSON protocol version to search responses; `neft.el` rejects
+  output from a mismatched executable and asks for a rebuild.  Run
+  `make build` after updating the package.

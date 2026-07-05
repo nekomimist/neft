@@ -122,6 +122,11 @@ Extensions may be written with or without a leading dot."
   "Face for highlighted matches."
   :group 'neft)
 
+(defconst neft--protocol-version 1
+  "JSON protocol version this package expects from the neft executable.
+Search responses carrying a different `protocol' value are rejected
+with a prompt to rebuild the executable.")
+
 (defvar-local neft--query "")
 (defvar-local neft--process nil)
 (defvar-local neft--timer nil)
@@ -460,8 +465,15 @@ Extensions may be written with or without a leading dot."
                             (string-trim output)))
                    nil))))
     (when result
-      (setq neft--results result)
-      (neft--render-results result))))
+      (let ((protocol (alist-get 'protocol result)))
+        (if (eql protocol neft--protocol-version)
+            (progn
+              (setq neft--results result)
+              (neft--render-results result))
+          (neft--render-message
+           (format "neft executable protocol %s does not match neft.el protocol %d.
+Rebuild the executable (make build) and check `neft-program'."
+                   (or protocol "missing") neft--protocol-version)))))))
 
 (defun neft--parse-output (output)
   (let ((json-object-type 'alist)

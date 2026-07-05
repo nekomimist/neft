@@ -52,6 +52,12 @@ specified, the CLI searches `org` files.  JSON results include file path,
 display title, tags, modified time, total matching line count, snippet lines,
 line numbers, and character ranges for highlighting.
 
+Every response carries a top-level `protocol` field so the two halves can
+detect drift.  `neft.el` rejects responses whose `protocol` is missing or
+differs from its own `neft--protocol-version` and asks the user to rebuild
+the executable.  Bump `search.ProtocolVersion` and `neft--protocol-version`
+together whenever the JSON schema or field semantics change.
+
 Display titles prefer the first non-empty `#+title:` metadata line by default.
 The metadata keyword is matched case-insensitively with leading whitespace
 allowed, and the value preserves case and punctuation after trimming surrounding

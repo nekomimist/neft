@@ -33,6 +33,10 @@ Build the executable:
 make build
 ```
 
+Rebuild it whenever you update the package: search responses carry a
+protocol version, and `neft.el` rejects output from an executable built
+for a different version instead of misreading it.
+
 Configure Emacs:
 
 ```elisp

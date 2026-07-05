@@ -347,7 +347,7 @@
     (neft-mode)
     (setq neft--query "")
     (neft--handle-output
-     "{\"query\":\"\",\"files\":[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\",\"modified\":\"2026-01-01T00:00:00Z\",\"match_count\":0,\"snippets\":null}]}")
+     "{\"protocol\":1,\"query\":\"\",\"files\":[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\",\"modified\":\"2026-01-01T00:00:00Z\",\"match_count\":0,\"snippets\":null}]}")
     (should neft--results)
     (goto-char (point-min))
     (should (search-forward "alpha" nil t))
@@ -379,6 +379,23 @@
     (should-not neft--results)
     (goto-char (point-max))
     (should-error (insert "x") :type 'text-read-only)))
+
+(ert-deftest neft-handle-output-rejects-protocol-mismatch ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--handle-output "{\"protocol\":999,\"query\":\"\",\"files\":[]}")
+    (should (string-match-p "protocol 999" (buffer-string)))
+    (should (string-match-p "make build" (buffer-string)))
+    (should-not neft--results)))
+
+(ert-deftest neft-handle-output-rejects-missing-protocol ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--handle-output "{\"query\":\"\",\"files\":[]}")
+    (should (string-match-p "protocol missing" (buffer-string)))
+    (should-not neft--results)))
 
 (defun neft-test--run-search-with-program (script-body)
   "Run a neft search against a shell script with SCRIPT-BODY, return buffer text."
@@ -412,7 +429,7 @@
 (ert-deftest neft-search-keeps-stderr-out-of-results-json ()
   (let ((text (neft-test--run-search-with-program
                (concat "echo 'warning: noise' >&2\n"
-                       "echo '{\"query\":\"\",\"files\":"
+                       "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
                        "[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\","
                        "\"match_count\":0,\"snippets\":null}]}'\n"))))
     (should (string-match-p "alpha" text))

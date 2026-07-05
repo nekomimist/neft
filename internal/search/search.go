@@ -35,9 +35,16 @@ const (
 	TitleSourceFilename
 )
 
+// ProtocolVersion identifies the JSON output contract between the
+// executable and neft.el.  Bump it whenever the schema or field
+// semantics change so a stale executable is rejected instead of
+// silently misread.
+const ProtocolVersion = 1
+
 type Result struct {
-	Query string      `json:"query"`
-	Files []FileMatch `json:"files"`
+	Protocol int         `json:"protocol"`
+	Query    string      `json:"query"`
+	Files    []FileMatch `json:"files"`
 }
 
 type FileMatch struct {
@@ -82,7 +89,11 @@ func Run(opts Options) (Result, error) {
 	query := parseQuery(opts.Query)
 	if query.empty() {
 		candidates = readCandidateMetadata(candidates, opts.TitleSource)
-		return Result{Query: opts.Query, Files: recentFiles(candidates)}, nil
+		return Result{
+			Protocol: ProtocolVersion,
+			Query:    opts.Query,
+			Files:    recentFiles(candidates),
+		}, nil
 	}
 
 	var matchers []*regexp.Regexp
@@ -138,7 +149,7 @@ func Run(opts Options) (Result, error) {
 			Snippets:   snippets,
 		})
 	}
-	return Result{Query: opts.Query, Files: files}, nil
+	return Result{Protocol: ProtocolVersion, Query: opts.Query, Files: files}, nil
 }
 
 func normalizeOptions(opts Options) Options {

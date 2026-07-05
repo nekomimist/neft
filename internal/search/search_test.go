@@ -521,6 +521,21 @@ func TestRunMatchesConfiguredExtensionsCaseInsensitively(t *testing.T) {
 	}
 }
 
+func TestRunReportsProtocolVersion(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
+
+	for _, query := range []string{"", "needle"} {
+		result, err := Run(Options{Query: query, Roots: []string{root}, Recursive: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Protocol != ProtocolVersion {
+			t.Fatalf("query %q protocol = %d, want %d", query, result.Protocol, ProtocolVersion)
+		}
+	}
+}
+
 func writeFile(t *testing.T, path string, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
