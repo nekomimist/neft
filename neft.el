@@ -142,6 +142,11 @@ with a prompt to rebuild the executable.")
 (defvar-local neft--window-configuration nil)
 (defvar-local neft--window-frame nil)
 (defvar-local neft--echo-path nil)
+(defvar-local neft--prompt-overlay nil
+  "Zero-length overlay at `point-min' carrying the query label as its
+`before-string'.  The label is display-only and never part of the buffer
+text, so `point-min' always equals the start of the editable query and no
+command can move point in front of it.")
 
 (defvar neft-mode-map
   (let ((map (make-sparse-keymap)))
@@ -152,7 +157,6 @@ with a prompt to rebuild the executable.")
     (define-key map (kbd "q") #'neft-quit-or-insert)
     (define-key map (kbd "C-c C-k") #'neft-clear-query)
     (define-key map (kbd "C-c C-s") #'neft-toggle-case-sensitivity)
-    (define-key map [remap move-beginning-of-line] #'neft-move-beginning-of-line)
     (define-key map [remap kill-line] #'neft-kill-line)
     (define-key map [remap forward-paragraph] #'neft-next-file)
     (define-key map [remap backward-paragraph] #'neft-previous-file)
@@ -268,14 +272,6 @@ with a prompt to rebuild the executable.")
     (when line
       (goto-char (point-min))
       (forward-line (1- line)))))
-
-(defun neft-move-beginning-of-line ()
-  "Move to the query start on the query row, otherwise to line beginning."
-  (interactive)
-  (if (and (markerp neft--query-start)
-           (= (line-number-at-pos) 1))
-      (goto-char (marker-position neft--query-start))
-    (call-interactively #'move-beginning-of-line)))
 
 (defun neft-kill-line ()
   "Kill query text to its end without deleting the query row newline."
@@ -510,15 +506,24 @@ Rebuild the executable (make build) and check `neft-program'."
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t))
     (erase-buffer)
-    (insert (propertize (neft--query-label)
-                        'face 'neft-query-face
-                        'read-only t
-                        'front-sticky '(read-only)
-                        'rear-nonsticky '(read-only face front-sticky)))
-    (setq neft--query-start (copy-marker (point)))
+    (neft--ensure-prompt-overlay)
+    (setq neft--query-start (point-min-marker))
     (insert neft--query)
     (setq neft--query-end (copy-marker (point)))
     (insert "\n\n")))
+
+(defun neft--ensure-prompt-overlay ()
+  "Create or reposition the query prompt overlay at `point-min'.
+No `cursor' property is placed on the before-string: with a zero-length
+overlay immediately followed by real buffer text, redisplay skips
+display-only overlay glyphs and settles on the real buffer glyph at the
+same charpos, so the cursor lands after the label."
+  (unless (and neft--prompt-overlay (overlay-buffer neft--prompt-overlay))
+    (setq neft--prompt-overlay
+          (make-overlay (point-min) (point-min) (current-buffer) nil nil)))
+  (move-overlay neft--prompt-overlay (point-min) (point-min))
+  (overlay-put neft--prompt-overlay 'before-string
+               (propertize (neft--query-label) 'face 'neft-query-face)))
 
 (defun neft--query-label ()
   (format "Search[%s]: " (if neft-case-sensitive "S" "i")))

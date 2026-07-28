@@ -12,8 +12,13 @@ process results using a generation counter.  The search buffer disables
 completion-at-point and Emacs 30 completion previews because the query row is a
 purpose-built input field that is redrawn as search results arrive.
 
-Only the query text after the case-mode search label is writable.  The prompt
-and rendered results use read-only text properties and sticky boundaries so
+The case-mode search label (`Search[i]: ` / `Search[S]: `) is never buffer
+text.  It is drawn as the `before-string` of a zero-length, display-only
+overlay pinned to `point-min`, so `point-min` always equals the start of the
+editable query (`neft--query-start`).  Because the prompt occupies no buffer
+positions, there is no "before the prompt" coordinate for point to land on:
+no motion command, mouse click, or edit can put point in front of the query.
+Rendered results use read-only text properties and sticky boundaries so
 normal editing commands cannot insert text outside the query marker range.
 Query-row commands that would otherwise cross the newline, such as `kill-line`,
 are remapped to operate only within the query marker range.

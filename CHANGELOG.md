@@ -9,7 +9,7 @@
 - Add configurable search file extensions, defaulting to `.org`.
 - Fix match highlighting for indented snippet lines.
 - Disable completion previews in the neft search buffer.
-- Make the prompt and search results read-only.
+- Make the search results read-only, limiting editing to the query row.
 - Prevent `kill-line` on an empty query from briefly deleting the search row
   newline.
 - Add `C-<down>` and `C-<up>` file-result navigation.
@@ -44,3 +44,7 @@
   of a note, keeping empty-query listings fast on large notes.
 - Flatten multiline text pasted into the query row into a single line,
   and make backward delete at the query start a quiet no-op.
+- Render the query prompt as a display-only overlay so no command or click
+  can move point in front of it.  **Breaking:** the `neft-move-beginning-of-line`
+  command is gone; the standard `move-beginning-of-line` now stops at the query
+  start on its own, so remove any personal binding to the old command.

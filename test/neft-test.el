@@ -292,7 +292,7 @@
                   (tags . nil)
                   (match_count . 0)
                   (snippets . nil))))))
-    (should (string-match-p "\\`Search\\[i\\]: \n\nalpha\n" (buffer-string)))
+    (should (string-match-p "\\`\n\nalpha\n" (buffer-string)))
     (should-not (string-match-p "alpha " (buffer-string)))))
 
 (ert-deftest neft-echoes-file-path-at-result-point ()
@@ -353,6 +353,29 @@
     (should (search-forward "alpha" nil t))
     (should-not (search-forward "No matches" nil t))))
 
+(ert-deftest neft-prompt-label-is-display-only ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "abc")
+    (neft--render-empty)
+    (should-not (string-match-p "Search\\[" (buffer-string)))
+    (should (equal (buffer-string) "abc\n\n"))
+    (should (string-prefix-p "Search[i]: "
+                             (overlay-get neft--prompt-overlay 'before-string)))))
+
+(ert-deftest neft-query-start-is-always-point-min ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-empty)
+    (should (= (point-min) (marker-position neft--query-start)))
+    (setq neft--query "abc")
+    (neft--render-results '((query . "abc") (files . nil)))
+    (should (= (point-min) (marker-position neft--query-start)))
+    (when neft--timer
+      (cancel-timer neft--timer)
+      (setq neft--timer nil))))
+
 (ert-deftest neft-process-filter-keeps-output-out-of-neft-buffer ()
   (let ((process (start-process "neft-test-sleep" nil "sleep" "5")))
     (unwind-protect
@@ -365,7 +388,7 @@
           (neft--process-filter process "\"}")
           (should (equal (neft--process-output process)
                          "{\"query\":\"\"}"))
-          (should (equal (buffer-string) "Search[i]: \n\n")))
+          (should (equal (buffer-string) "\n\n")))
       (when (process-live-p process)
         (delete-process process)))))
 
@@ -432,7 +455,7 @@
                         (process-live-p neft--process))
               (accept-process-output neft--process 0.05))
             (while (and (< (float-time) deadline)
-                        (equal (buffer-string) "Search[i]: \n\n"))
+                        (equal (buffer-string) "\n\n"))
               (accept-process-output nil 0.05)))
           (buffer-string))
       (delete-file script))))
@@ -479,14 +502,14 @@
                   (snippets . (((line . 1)
                                 (text . "abc")
                                 (matches . (((start . 0) (end . 3))))))))))))
-    (let ((original (buffer-string)))
-      (goto-char (point-min))
-      (should-error (insert "x") :type 'text-read-only)
-      (should-error (insert "x") :type 'text-read-only)
-      (should (equal (buffer-string) original)))
+    ;; point-min is now the query start, and it stays writable.
+    (should (= (point-min) (marker-position neft--query-start)))
+    (goto-char (point-min))
+    (insert "z")
+    (should (equal neft--query "zabc"))
     (goto-char (marker-position neft--query-end))
     (insert "d")
-    (should (equal neft--query "abcd"))
+    (should (equal neft--query "zabcd"))
     (goto-char (point-min))
     (search-forward "alpha")
     (let ((original (buffer-string)))
@@ -527,7 +550,7 @@
     (goto-char (marker-position neft--query-end))
     (insert "abc\ndef")
     (should (equal neft--query "abc def"))
-    (should (equal (buffer-string) "Search[i]: abc def\n\n"))
+    (should (equal (buffer-string) "abc def\n\n"))
     (when neft--timer
       (cancel-timer neft--timer)
       (setq neft--timer nil))))
@@ -543,7 +566,7 @@
       (should (equal (buffer-string) original))
       (should (equal neft--query "ab")))))
 
-(ert-deftest neft-move-beginning-of-line-stops-at-query-start ()
+(ert-deftest neft-standard-motion-commands-cannot-cross-into-prompt ()
   (with-temp-buffer
     (neft-mode)
     (setq neft--query "abcdef")
@@ -556,11 +579,21 @@
                                 (text . "abcdef")
                                 (matches . (((start . 0) (end . 6))))))))))))
     (goto-char (marker-position neft--query-end))
-    (neft-move-beginning-of-line)
+    (call-interactively #'move-beginning-of-line)
     (should (= (point) (marker-position neft--query-start)))
+    (should (= (point) (point-min)))
+    (goto-char (marker-position neft--query-end))
+    (ignore-errors (call-interactively #'beginning-of-buffer))
+    (should (= (point) (point-min)))
+    (goto-char (point-min))
+    (ignore-errors (call-interactively #'backward-word))
+    (should (= (point) (point-min)))
+    (goto-char (point-min))
+    (ignore-errors (call-interactively #'backward-char))
+    (should (= (point) (point-min)))
     (goto-char (point-min))
     (search-forward "abcdef" nil nil 2)
-    (neft-move-beginning-of-line)
+    (call-interactively #'move-beginning-of-line)
     (should (= (current-column) 0))))
 
 (ert-deftest neft-kill-line-preserves-query-row-newline-at-empty-query ()
@@ -592,7 +625,7 @@
     (goto-char (+ (marker-position neft--query-start) 2))
     (neft-kill-line)
     (should (equal neft--query "ab"))
-    (should (string-match-p "\\`Search\\[i\\]: ab\n\nalpha" (buffer-string)))
+    (should (string-match-p "\\`ab\n\nalpha" (buffer-string)))
     (when neft--timer
       (cancel-timer neft--timer)
       (setq neft--timer nil))))
@@ -615,11 +648,15 @@
         (neft-toggle-case-sensitivity)
         (should neft-case-sensitive)
         (should (= refreshes 1))
-        (should (string-match-p "\\`Search\\[S\\]: needle" (buffer-string)))
+        (should (string-prefix-p "Search[S]: "
+                                 (overlay-get neft--prompt-overlay 'before-string)))
+        (should-not (string-match-p "Search\\[" (buffer-string)))
         (neft-toggle-case-sensitivity)
         (should-not neft-case-sensitive)
         (should (= refreshes 2))
-        (should (string-match-p "\\`Search\\[i\\]: needle" (buffer-string)))))))
+        (should (string-prefix-p "Search[i]: "
+                                 (overlay-get neft--prompt-overlay 'before-string)))
+        (should-not (string-match-p "Search\\[" (buffer-string)))))))
 
 (ert-deftest neft-file-navigation-moves-forward-by-file ()
   (with-temp-buffer
