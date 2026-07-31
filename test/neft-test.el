@@ -589,6 +589,66 @@ snippet text, and rune-offset match ranges all decode correctly."
                         (memq 'neft-match-face face)))))
       (delete-file script))))
 
+(defconst neft-test--this-file
+  (or load-file-name buffer-file-name)
+  "This file's own path, captured while it is being loaded.
+`load-file-name' is only bound during the dynamic extent of `load', so
+it must be captured here at top level rather than read later from
+inside a function.")
+
+(defun neft-test--repo-root ()
+  "Locate the repository root from this test file's own location."
+  (and neft-test--this-file
+       (locate-dominating-file neft-test--this-file "Makefile")))
+
+(ert-deftest neft-real-binary-search-renders-title-tag-and-match ()
+  "Run a real search against the actual built `bin/neft' and render its
+output through the real Elisp pipeline.  This is the one test that
+feeds real Go stdout through the real parser end to end, so schema
+drift between the two halves is caught here instead of only at
+runtime.  Skips (does not fail) when `bin/neft' has not been built."
+  (let* ((root (neft-test--repo-root))
+         (binary (and root (expand-file-name "bin/neft" root))))
+    (unless (and binary (file-executable-p binary))
+      (ert-skip "bin/neft not found or not executable; run `make build' first"))
+    (let ((dir (make-temp-file "neft-real-binary" t)))
+      (unwind-protect
+          (progn
+            (with-temp-file
+                (expand-file-name "20260101T000000--alpha-note__tag.org" dir)
+              (insert "#+title: Alpha Note\n#+filetags: :one:two:\n"
+                      "some text with a needle in it\n"))
+            (with-temp-file
+                (expand-file-name "20260102T000000--beta-note.org" dir)
+              (insert "#+title: Beta Note\nno match here\n"))
+            (with-temp-buffer
+              (neft-mode)
+              (setq neft--query "needle")
+              (neft--render-empty)
+              (let ((neft-directories (list dir))
+                    (neft-program binary))
+                (neft--start-search))
+              (let ((deadline (+ (float-time) 5))
+                    (initial (buffer-string)))
+                (while (and (< (float-time) deadline)
+                            (process-live-p neft--process))
+                  (accept-process-output neft--process 0.05))
+                (while (and (< (float-time) deadline)
+                            (equal (buffer-string) initial))
+                  (accept-process-output nil 0.05)))
+              (let ((text (buffer-string)))
+                (should-not
+                 (string-match-p "does not match neft.el protocol" text))
+                (should (string-match-p "Alpha Note" text))
+                (should (string-match-p "one" text))
+                (should (string-match-p "two" text)))
+              (goto-char (marker-position neft--query-end))
+              (should (search-forward "needle" nil t))
+              (let ((face (get-text-property (match-beginning 0) 'face)))
+                (should (or (eq face 'neft-match-face)
+                            (memq 'neft-match-face face))))))
+        (delete-directory dir t)))))
+
 (ert-deftest neft-query-markers-track-end-insertion ()
   (with-temp-buffer
     (neft-mode)
