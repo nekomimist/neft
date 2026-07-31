@@ -478,6 +478,57 @@
     (should-not (string-match-p "unreadable output" text))
     (should-not (string-match-p "warning: noise" text))))
 
+(ert-deftest neft-stderr-drain-does-not-block-past-timeout ()
+  "A grandchild holding the stderr fd open must not hang the sentinel.
+`neft--stderr-drain-timeout' bounds the drain loop, so the sentinel
+gives up and force-deletes the stderr pipe well before the
+grandchild's 5-second sleep finishes."
+  (let ((neft--stderr-drain-timeout 0.2)
+        (start (float-time)))
+    (let* ((text (neft-test--run-search-with-program
+                  (concat "echo boom >&2\n"
+                          "(sleep 5 >&2 &)\n"
+                          "exit 3\n")))
+           (elapsed (- (float-time) start)))
+      (should (string-match-p "Search failed" text))
+      (should (string-match-p "boom" text))
+      (should (< elapsed 3.0)))))
+
+(ert-deftest neft-successful-search-does-not-drain-or-leak-stderr-process ()
+  "A successful search must not pay a blocking stderr drain, and must
+not leak the stderr pipe process either."
+  (let ((script (make-temp-file
+                 "neft-program" nil ".sh"
+                 (concat "#!/bin/sh\n"
+                         "echo 'warning: noise' >&2\n"
+                         "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
+                         "[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\","
+                         "\"match_count\":0,\"snippets\":null}]}'\n")))
+        (drain-called nil))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (with-temp-buffer
+          (neft-mode)
+          (setq neft--query "")
+          (neft--render-empty)
+          (let ((neft-directories '("/tmp"))
+                (neft-program script))
+            (cl-letf (((symbol-function 'neft--stderr-output)
+                       (lambda (&rest _args) (setq drain-called t) "")))
+              (neft--start-search)
+              (let ((deadline (+ (float-time) 5)))
+                (while (and (< (float-time) deadline)
+                            (process-live-p neft--process))
+                  (accept-process-output neft--process 0.05))
+                (while (and (< (float-time) deadline)
+                            (equal (buffer-string) "\n\n"))
+                  (accept-process-output nil 0.05)))))
+          (should (string-match-p "alpha" (buffer-string)))
+          (should-not drain-called)
+          (let ((stderr (process-get neft--process 'neft-stderr)))
+            (should-not (process-live-p stderr))))
+      (delete-file script))))
+
 (ert-deftest neft-search-decodes-utf8-output-under-non-utf8-locale ()
   "Explicit `:coding utf-8' on the search processes must win over the
 locale-derived `default-process-coding-system', so multibyte titles,

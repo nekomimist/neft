@@ -53,3 +53,6 @@
   no longer drift on non-UTF-8 locales.
 - Pass every executable flag as `--flag=value` instead of mixing that form
   with two-token `--flag value` invocations.
+- Stop blocking on a stderr drain after a successful search, and bound the
+  drain with `neft--stderr-drain-timeout` so a stray grandchild process
+  holding the stderr pipe open cannot hang the sentinel indefinitely.

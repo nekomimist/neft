@@ -426,29 +426,48 @@ command can move point in front of it.")
   "Join the output chunks accumulated for PROCESS."
   (apply #'concat (nreverse (process-get process 'neft-output))))
 
+(defconst neft--stderr-drain-timeout 0.5
+  "Seconds to wait for the stderr pipe to finish before giving up.
+A grandchild process that inherited the stderr file descriptor can
+keep the pipe open long after the search process itself has exited;
+without a deadline, draining it inside the process sentinel could
+block indefinitely.")
+
 (defun neft--process-sentinel (process event)
   (when (memq (process-status process) '(exit signal))
     (let ((buffer (process-get process 'neft-buffer))
           (output (neft--process-output process))
           (generation (process-get process 'neft-generation))
-          (status (process-exit-status process))
-          (stderr-output (neft--stderr-output process)))
+          (status (process-exit-status process)))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (when (= generation neft--generation)
             (if (= status 0)
-                (neft--handle-output output)
-              (neft--render-error event (string-join
-                                         (delete "" (list stderr-output
-                                                          output))
-                                         "\n")))))))))
+                (progn
+                  (neft--delete-stderr-process process)
+                  (neft--handle-output output))
+              (neft--render-error
+               event
+               (string-join
+                (delete "" (list (neft--stderr-output process) output))
+                "\n")))))))))
+
+(defun neft--delete-stderr-process (process)
+  "Delete PROCESS's stderr pipe without draining it.
+Used on the successful search path, where nothing needs the stderr
+output and blocking to drain it first would be pointless."
+  (let ((stderr (process-get process 'neft-stderr)))
+    (when (process-live-p stderr)
+      (delete-process stderr))))
 
 (defun neft--stderr-output (process)
   (let ((stderr (process-get process 'neft-stderr)))
     (if (not stderr)
         ""
-      (while (and (process-live-p stderr)
-                  (accept-process-output stderr 0.05)))
+      (let ((deadline (+ (float-time) neft--stderr-drain-timeout)))
+        (while (and (< (float-time) deadline)
+                    (process-live-p stderr))
+          (accept-process-output stderr 0.05)))
       (when (process-live-p stderr)
         (delete-process stderr))
       (neft--process-output stderr))))
