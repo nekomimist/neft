@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/nekomimist/neft/internal/search"
 )
+
+const usage = "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json"
 
 type repeatedFlags []string
 
@@ -21,17 +24,26 @@ func (r *repeatedFlags) Set(value string) error {
 }
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "search" {
-		fmt.Fprintln(os.Stderr, "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json")
-		os.Exit(2)
-	}
-	if err := runSearch(os.Args[2:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func runSearch(args []string) error {
+// run dispatches argv to the search subcommand and returns the process exit
+// code, writing normal output to stdout and diagnostics to stderr.  It is
+// separated from main so tests can drive the real argv-to-exit-code and
+// argv-to-stdout contract without forking a subprocess.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 || args[0] != "search" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err := runSearch(args[1:], stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func runSearch(args []string, stdout, stderr io.Writer) error {
 	var roots repeatedFlags
 	var extensions repeatedFlags
 	var query string
@@ -44,7 +56,7 @@ func runSearch(args []string) error {
 	var snippetsWhenFew int
 
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(stderr)
 	fs.StringVar(&query, "query", "", "search query")
 	fs.Var(&roots, "root", "root directory to search")
 	fs.Var(&extensions, "extension", "file extension to search")
@@ -84,7 +96,7 @@ func runSearch(args []string) error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(result)
 }
