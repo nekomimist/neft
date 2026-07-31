@@ -9,8 +9,6 @@ import (
 	"github.com/nekomimist/neft/internal/search"
 )
 
-type rootFlags []string
-
 type repeatedFlags []string
 
 func (r *repeatedFlags) String() string {
