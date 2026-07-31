@@ -56,3 +56,7 @@
 - Stop blocking on a stderr drain after a successful search, and bound the
   drain with `neft--stderr-drain-timeout` so a stray grandchild process
   holding the stderr pipe open cannot hang the sentinel indefinitely.
+- Recognize Go `flag` package parse errors from a stale executable (for
+  example, a flag `neft.el` passes that an older binary does not know yet)
+  and append the rebuild hint to the failure message instead of showing the
+  raw flag error alone.

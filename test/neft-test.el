@@ -494,6 +494,29 @@ grandchild's 5-second sleep finishes."
       (should (string-match-p "boom" text))
       (should (< elapsed 3.0)))))
 
+(ert-deftest neft-search-failure-suggests-rebuild-on-unknown-flag ()
+  (let ((text (neft-test--run-search-with-program
+               (concat "echo 'flag provided but not defined: "
+                       "-snippets-when-few' >&2\nexit 2\n"))))
+    (should (string-match-p "Search failed" text))
+    (should (string-match-p
+             "flag provided but not defined: -snippets-when-few" text))
+    (should (string-match-p "make build" text))))
+
+(ert-deftest neft-search-failure-suggests-rebuild-on-missing-flag-argument ()
+  (let ((text (neft-test--run-search-with-program
+               "echo 'flag needs an argument: -root' >&2\nexit 1\n")))
+    (should (string-match-p "Search failed" text))
+    (should (string-match-p "flag needs an argument: -root" text))
+    (should (string-match-p "make build" text))))
+
+(ert-deftest neft-search-failure-does-not-suggest-rebuild-for-unrelated-error ()
+  (let ((text (neft-test--run-search-with-program
+               "echo 'permission denied' >&2\nexit 1\n")))
+    (should (string-match-p "Search failed" text))
+    (should (string-match-p "permission denied" text))
+    (should-not (string-match-p "make build" text))))
+
 (ert-deftest neft-successful-search-does-not-drain-or-leak-stderr-process ()
   "A successful search must not pay a blocking stderr drain, and must
 not leak the stderr pipe process either."

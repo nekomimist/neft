@@ -132,6 +132,10 @@ Extensions may be written with or without a leading dot."
 Search responses carrying a different `protocol' value are rejected
 with a prompt to rebuild the executable.")
 
+(defconst neft--rebuild-hint
+  "Rebuild the executable (make build) and check `neft-program'."
+  "Guidance shown when the neft executable appears to be stale.")
+
 (defvar-local neft--query "")
 (defvar-local neft--process nil)
 (defvar-local neft--timer nil)
@@ -508,8 +512,9 @@ output and blocking to drain it first would be pointless."
               (neft--render-results result))
           (neft--render-message
            (format "neft executable protocol %s does not match neft.el protocol %d.
-Rebuild the executable (make build) and check `neft-program'."
-                   (or protocol "missing") neft--protocol-version)))))))
+%s"
+                   (or protocol "missing") neft--protocol-version
+                   neft--rebuild-hint)))))))
 
 (defun neft--parse-output (output)
   (if (fboundp 'json-parse-string)
@@ -660,11 +665,24 @@ same charpos, so the cursor lands after the label."
     (insert text "\n")
     (neft--protect-results)))
 
+(defun neft--stale-binary-error-p (text)
+  "Return non-nil when TEXT looks like a Go `flag' package parse error.
+This is the single most likely failure mode when neft.el passes a
+flag that an older, stale neft executable does not recognize yet."
+  (let ((case-fold-search nil))
+    (string-match-p
+     "^\\(?:flag provided but not defined:\\|flag needs an argument:\\|invalid value .+ for flag \\)"
+     text)))
+
 (defun neft--render-error (event output)
-  (neft--render-message
-   (format "Search failed: %s\n%s"
-           (string-trim event)
-           (string-trim (or output "")))))
+  (let ((details (string-trim (or output ""))))
+    (neft--render-message
+     (format "Search failed: %s\n%s%s"
+             (string-trim event)
+             details
+             (if (neft--stale-binary-error-p details)
+                 (concat "\n" neft--rebuild-hint)
+               "")))))
 
 (provide 'neft)
 
