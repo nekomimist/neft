@@ -49,17 +49,43 @@ roots for files with configured extensions.
 Emacs calls:
 
 ```sh
-neft search --query=QUERY --root=DIR --extension=EXT --case-sensitive=BOOL --use-org-title=BOOL --format=json
+neft search --query=QUERY --root=DIR --extension=EXT --case-sensitive=BOOL --use-org-title=BOOL --max-files=N --format=json
 ```
 
 Multiple `--root` and `--extension` flags are accepted.  When no extension is
 specified, the CLI searches `org` files.  JSON results include file path,
 display title, tags, modified time, total matching line count, snippet lines,
-line numbers, and character ranges for highlighting.
+line numbers, and character ranges for highlighting.  `tags` and `snippets`
+are always JSON arrays (`[]` rather than `null` when empty), so the Emacs
+side never has to distinguish "no tags" from "absent tags".
 
 Roots that cannot be read are skipped rather than failing the search; each
 skipped root is reported in a top-level `warnings` array that the Emacs UI
 renders above the results.
+
+`--max-files` caps how many files a single response carries; the cap is
+applied after sorting, so the files kept are always the most relevant ones
+(the same "sorted then capped" rule applies to both the empty-query listing
+and query matches).  Responses also carry `total_files` (the pre-cap count)
+and `truncated` (whether the cap actually dropped anything).  When
+`truncated` is true, the Emacs UI shows "Showing N of M files. Narrow the
+query or raise `neft-max-files'." above the results, right after any
+warnings.  `--max-files=0` means unlimited — this is deliberately the
+opposite convention from `--snippets-when-many`/`--snippets-when-few`, where
+`0` means literally zero snippets.  The two knobs answer different
+questions (how many snippets *inside* a file vs. how many files at all), so
+sharing one sentinel semantics did not seem worth the confusion of forcing
+"unlimited" and "zero" onto the same value in both places.  A negative value
+for any of `--many-threshold`, `--snippets-when-many`, `--snippets-when-few`,
+or `--max-files` is invalid input, not a creative way to request the
+default; it is clamped to that flag's compiled-in default and reported as a
+message in the `warnings` array.
+
+There used to be a top-level `query` field echoing the request's query back
+in the response.  It was dead weight: `neft.el` always renders from its own
+buffer-local `neft--query`, and staleness is handled by a generation
+counter, not by anything read from the JSON.  It has been removed from the
+schema.
 
 Every response carries a top-level `protocol` field so the two halves can
 detect drift.  `neft.el` rejects responses whose `protocol` is missing or
@@ -68,7 +94,11 @@ the executable.  Bump `search.ProtocolVersion` and `neft--protocol-version`
 together whenever the JSON schema or field semantics change.
 
 Metadata keywords are recognized only within the first 64 lines of a file,
-so listing recent notes does not read large notes in full.
+so listing recent notes does not read large notes in full.  This cap, and
+the separate cap that skips lines longer than 1 MiB, both stay silent by
+design: they are rare edge cases, and the free-form `warnings` array is
+forward-compatible, so a warning for either can be added later without
+another protocol bump.
 
 Display titles prefer the first non-empty `#+title:` metadata line by default.
 The metadata keyword is matched case-insensitively with leading whitespace

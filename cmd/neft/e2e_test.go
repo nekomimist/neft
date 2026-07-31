@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,7 @@ func e2eArgs(query string, roots []string) []string {
 		"--many-threshold=50",
 		"--snippets-when-many=1",
 		"--snippets-when-few=5",
+		"--max-files=500",
 		"--extension=org",
 	}
 	for _, root := range roots {
@@ -169,5 +171,40 @@ func TestE2ESearchHandlesMultibyteRuneOffsets(t *testing.T) {
 	ascii := snippet.Matches[1]
 	if got := string(runes[ascii.Start:ascii.End]); got != "test" {
 		t.Fatalf("second match rune-sliced = %q, want %q (range=%+v)", got, "test", ascii)
+	}
+}
+
+func TestE2EMaxFilesTruncatesEmptyQueryResults(t *testing.T) {
+	root := t.TempDir()
+	for i := range 5 {
+		writeFile(t, filepath.Join(root, fmt.Sprintf("%d.org", i)), "note\n")
+	}
+
+	bin := e2eBinary(t)
+	cmd := exec.Command(bin,
+		"search",
+		"--query=",
+		"--format=json",
+		"--max-files=2",
+		"--root="+root,
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("neft binary exited with error: %v (stderr: %s)", err, stderr.String())
+	}
+	var result search.Result
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decoding stdout %q: %v", stdout.String(), err)
+	}
+	if len(result.Files) != 2 {
+		t.Fatalf("files = %d, want 2: %#v", len(result.Files), result.Files)
+	}
+	if result.TotalFiles != 5 {
+		t.Fatalf("total_files = %d, want 5", result.TotalFiles)
+	}
+	if !result.Truncated {
+		t.Fatal("truncated = false, want true")
 	}
 }

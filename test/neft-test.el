@@ -20,6 +20,7 @@
                      "--many-threshold=12"
                      "--snippets-when-many=1"
                      "--snippets-when-few=4"
+                     "--max-files=500"
                      "--extension=org"
                      "--root=/tmp/a"
                      "--root=/tmp/b")))))
@@ -35,6 +36,7 @@
                      "--many-threshold=50"
                      "--snippets-when-many=1"
                      "--snippets-when-few=5"
+                     "--max-files=500"
                      "--extension=org"
                      "--root=/tmp/a")))))
 
@@ -49,6 +51,7 @@
                      "--many-threshold=50"
                      "--snippets-when-many=1"
                      "--snippets-when-few=5"
+                     "--max-files=500"
                      "--extension=org"
                      "--extension=.txt"
                      "--root=/tmp/a")))))
@@ -65,6 +68,7 @@
                      "--many-threshold=50"
                      "--snippets-when-many=1"
                      "--snippets-when-few=5"
+                     "--max-files=500"
                      "--extension=org"
                      "--root=/tmp/a")))))
 
@@ -80,6 +84,7 @@
                      "--many-threshold=50"
                      "--snippets-when-many=1"
                      "--snippets-when-few=5"
+                     "--max-files=500"
                      "--extension=org"
                      "--root=/tmp/a")))))
 
@@ -349,7 +354,7 @@
     (neft-mode)
     (setq neft--query "")
     (neft--handle-output
-     "{\"protocol\":1,\"query\":\"\",\"files\":[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\",\"modified\":\"2026-01-01T00:00:00Z\",\"match_count\":0,\"snippets\":null}]}")
+     "{\"protocol\":2,\"files\":[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\",\"modified\":\"2026-01-01T00:00:00Z\",\"match_count\":0,\"snippets\":null}]}")
     (should neft--results)
     (goto-char (point-min))
     (should (search-forward "alpha" nil t))
@@ -422,6 +427,42 @@
                 'neft-warning-face))
     (should (search-forward "alpha" nil t))))
 
+(ert-deftest neft-render-results-shows-truncation-notice-after-warnings ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-results
+     '((warnings . ("skipping root: stat /gone: no such file or directory"))
+       (total_files . 5)
+       (truncated . t)
+       (files . (((path . "/tmp/a.org")
+                  (title . "alpha")
+                  (match_count . 0)
+                  (snippets . nil))))))
+    (goto-char (point-min))
+    (should (search-forward "Warning: skipping root" nil t))
+    (should (search-forward "Showing 1 of 5 files" nil t))
+    (should (eq (get-text-property (match-beginning 0) 'face)
+                'neft-warning-face))
+    (should (search-forward "alpha" nil t))
+    (should (< (save-excursion (goto-char (point-min))
+                                (search-forward "Showing 1 of 5 files"))
+               (save-excursion (goto-char (point-min))
+                                (search-forward "alpha"))))))
+
+(ert-deftest neft-render-results-omits-truncation-notice-when-not-truncated ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-results
+     '((total_files . 1)
+       (truncated . nil)
+       (files . (((path . "/tmp/a.org")
+                  (title . "alpha")
+                  (match_count . 0)
+                  (snippets . nil))))))
+    (should-not (string-match-p "Showing" (buffer-string)))))
+
 (ert-deftest neft-handle-output-rejects-protocol-mismatch ()
   (with-temp-buffer
     (neft-mode)
@@ -471,7 +512,7 @@
 (ert-deftest neft-search-keeps-stderr-out-of-results-json ()
   (let ((text (neft-test--run-search-with-program
                (concat "echo 'warning: noise' >&2\n"
-                       "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
+                       "echo '{\"protocol\":2,\"files\":"
                        "[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\","
                        "\"match_count\":0,\"snippets\":null}]}'\n"))))
     (should (string-match-p "alpha" text))
@@ -524,7 +565,7 @@ not leak the stderr pipe process either."
                  "neft-program" nil ".sh"
                  (concat "#!/bin/sh\n"
                          "echo 'warning: noise' >&2\n"
-                         "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
+                         "echo '{\"protocol\":2,\"files\":"
                          "[{\"path\":\"/tmp/a.org\",\"title\":\"alpha\","
                          "\"match_count\":0,\"snippets\":null}]}'\n")))
         (drain-called nil))
@@ -559,7 +600,7 @@ snippet text, and rune-offset match ranges all decode correctly."
   (let ((script (make-temp-file
                  "neft-program" nil ".sh"
                  (concat "#!/bin/sh\n"
-                         "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
+                         "echo '{\"protocol\":2,\"files\":"
                          "[{\"path\":\"/tmp/a.org\",\"title\":\"日本語タイトル\","
                          "\"match_count\":1,\"snippets\":[{\"line\":1,"
                          "\"text\":\"検索 test\",\"matches\":"

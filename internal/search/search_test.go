@@ -1,6 +1,8 @@
 package search
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -797,6 +799,149 @@ func TestRunNegativeSnippetOptionsProduceWarning(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("warnings = %#v, want a many-threshold warning", result.Warnings)
+	}
+}
+
+func TestRunCapsFilesAndReportsTruncation(t *testing.T) {
+	root := t.TempDir()
+	for i := range 5 {
+		writeFile(t, filepath.Join(root, fmt.Sprintf("%d.org", i)), "needle\n")
+	}
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
+		MaxFiles:         2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 2 {
+		t.Fatalf("files = %d, want 2", len(result.Files))
+	}
+	if result.TotalFiles != 5 {
+		t.Fatalf("total files = %d, want 5", result.TotalFiles)
+	}
+	if !result.Truncated {
+		t.Fatal("truncated = false, want true")
+	}
+}
+
+func TestRunDoesNotReportTruncationUnderTheLimit(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
+		MaxFiles:         DefaultMaxFiles,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1", len(result.Files))
+	}
+	if result.TotalFiles != 1 {
+		t.Fatalf("total files = %d, want 1", result.TotalFiles)
+	}
+	if result.Truncated {
+		t.Fatal("truncated = true, want false")
+	}
+}
+
+func TestRunMaxFilesZeroMeansUnlimited(t *testing.T) {
+	root := t.TempDir()
+	for i := range 5 {
+		writeFile(t, filepath.Join(root, fmt.Sprintf("%d.org", i)), "needle\n")
+	}
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
+		MaxFiles:         0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 5 {
+		t.Fatalf("files = %d, want 5", len(result.Files))
+	}
+	if result.TotalFiles != 5 {
+		t.Fatalf("total files = %d, want 5", result.TotalFiles)
+	}
+	if result.Truncated {
+		t.Fatal("truncated = true, want false")
+	}
+}
+
+func TestRunNegativeMaxFilesIsClampedWithWarning(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
+		MaxFiles:         -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, warning := range result.Warnings {
+		if strings.Contains(warning, "max-files") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %#v, want a max-files warning", result.Warnings)
+	}
+}
+
+func TestFileMatchMarshalsEmptySlicesNotNull(t *testing.T) {
+	data, err := json.Marshal(FileMatch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded["tags"], []any{}) {
+		t.Fatalf("tags = %#v, want []", decoded["tags"])
+	}
+	if !reflect.DeepEqual(decoded["snippets"], []any{}) {
+		t.Fatalf("snippets = %#v, want []", decoded["snippets"])
+	}
+}
+
+func TestResultMarshalsWithoutQueryKey(t *testing.T) {
+	data, err := json.Marshal(Result{Protocol: ProtocolVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := decoded["query"]; present {
+		t.Fatalf("decoded result carries a query key: %#v", decoded)
 	}
 }
 

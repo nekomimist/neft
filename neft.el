@@ -89,6 +89,17 @@ which is the source of truth; the two are not linked automatically."
   :type 'integer
   :group 'neft)
 
+(defcustom neft-max-files 500
+  "Cap on the number of files a search response carries.
+
+0 means unlimited; this differs from `neft-snippets-when-many' and
+`neft-snippets-when-few', where 0 means literally zero.  When the cap
+truncates a response, a notice is shown above the results.  This default
+mirrors `search.DefaultMaxFiles' in the Go executable, which is the source
+of truth; the two are not linked automatically."
+  :type 'integer
+  :group 'neft)
+
 (defcustom neft-restore-window-configuration t
   "Whether `neft' restores the previous window layout when quitting."
   :type 'boolean
@@ -139,7 +150,7 @@ which is the source of truth; the two are not linked automatically."
   "Face for search warnings reported by the executable."
   :group 'neft)
 
-(defconst neft--protocol-version 1
+(defconst neft--protocol-version 2
   "JSON protocol version this package expects from the neft executable.
 Search responses carrying a different `protocol' value are rejected
 with a prompt to rebuild the executable.")
@@ -496,9 +507,10 @@ output and blocking to drain it first would be pointless."
          (format "--recursive=%s" (if neft-recursive "true" "false"))
          (format "--case-sensitive=%s" (if neft-case-sensitive "true" "false"))
          (format "--use-org-title=%s" (if neft-use-org-title "true" "false"))
-         (format "--many-threshold=%s" (number-to-string neft-many-results-threshold))
-         (format "--snippets-when-many=%s" (number-to-string neft-snippets-when-many))
-         (format "--snippets-when-few=%s" (number-to-string neft-snippets-when-few)))
+         (format "--many-threshold=%s" neft-many-results-threshold)
+         (format "--snippets-when-many=%s" neft-snippets-when-many)
+         (format "--snippets-when-few=%s" neft-snippets-when-few)
+         (format "--max-files=%s" neft-max-files))
    (cl-mapcan (lambda (extension)
                 (when-let* ((extension (string-trim extension))
                             ((not (string-empty-p extension))))
@@ -570,6 +582,8 @@ same charpos, so the cursor lands after the label."
   (let ((query neft--query)
         (files (alist-get 'files result))
         (warnings (alist-get 'warnings result))
+        (total-files (alist-get 'total_files result))
+        (truncated (alist-get 'truncated result))
         (query-offset (and (neft--in-query-p)
                            (- (point) (marker-position neft--query-start)))))
     (let ((inhibit-read-only t)
@@ -577,6 +591,7 @@ same charpos, so the cursor lands after the label."
           (old-line (get-text-property (point) 'neft-line)))
       (neft--render-empty)
       (neft--insert-warnings warnings)
+      (neft--insert-truncation-notice truncated (length files) total-files)
       (if files
           (dolist (file files)
             (neft--insert-file file))
@@ -636,6 +651,17 @@ same charpos, so the cursor lands after the label."
         (setq inserted t)))
     (when inserted
       (insert "\n"))))
+
+(defun neft--insert-truncation-notice (truncated shown-count total-files)
+  "Insert a notice when the response was capped by `neft-max-files'.
+TRUNCATED is the JSON `truncated' value, SHOWN-COUNT is the number of
+files actually rendered, and TOTAL-FILES is the JSON `total_files' value."
+  (when truncated
+    (insert (propertize
+             (format "Showing %d of %d files. Narrow the query or raise `neft-max-files'."
+                     shown-count total-files)
+             'face 'neft-warning-face)
+            "\n\n")))
 
 (defun neft--insert-tags (tags)
   (dolist (tag tags)

@@ -2,6 +2,7 @@ package search
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ type Options struct {
 	ManyThreshold    int
 	SnippetsWhenMany int
 	SnippetsWhenFew  int
+	MaxFiles         int
 }
 
 // DefaultManyThreshold, DefaultSnippetsWhenMany, and DefaultSnippetsWhenFew
@@ -52,6 +54,13 @@ const (
 	DefaultSnippetsWhenFew  = 5
 )
 
+// DefaultMaxFiles is the built-in cap on how many files a search response
+// carries.  Unlike the snippet-count defaults above, 0 is not "unset" here:
+// it is the documented sentinel for "unlimited".  Only a negative MaxFiles
+// is invalid and gets clamped to this default (with a warning); see
+// normalizeOptions and applyMaxFiles.
+const DefaultMaxFiles = 500
+
 type TitleSource int
 
 const (
@@ -63,13 +72,14 @@ const (
 // executable and neft.el.  Bump it whenever the schema or field
 // semantics change so a stale executable is rejected instead of
 // silently misread.
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 type Result struct {
-	Protocol int         `json:"protocol"`
-	Query    string      `json:"query"`
-	Files    []FileMatch `json:"files"`
-	Warnings []string    `json:"warnings,omitempty"`
+	Protocol   int         `json:"protocol"`
+	Files      []FileMatch `json:"files"`
+	TotalFiles int         `json:"total_files"`
+	Truncated  bool        `json:"truncated"`
+	Warnings   []string    `json:"warnings,omitempty"`
 }
 
 type FileMatch struct {
@@ -79,6 +89,26 @@ type FileMatch struct {
 	Modified   time.Time     `json:"modified"`
 	MatchCount int           `json:"match_count"`
 	Snippets   []LineSnippet `json:"snippets"`
+}
+
+// MarshalJSON guarantees Tags and Snippets encode as [] rather than null
+// when nil.  Both fields are plain Go slices that are nil until something
+// is appended to them (an untagged note, or a file with fewer matches than
+// the snippet limit), so without this override the JSON contract would wobble
+// between [] and null depending on incidental internal state that carries no
+// meaning of its own.  A single MarshalJSON here covers every construction
+// site (recentFiles, the main match-path loop, and any future one) instead
+// of requiring each call site to remember the nil check.
+func (f FileMatch) MarshalJSON() ([]byte, error) {
+	type alias FileMatch
+	out := alias(f)
+	if out.Tags == nil {
+		out.Tags = []string{}
+	}
+	if out.Snippets == nil {
+		out.Snippets = []LineSnippet{}
+	}
+	return json.Marshal(out)
 }
 
 type LineSnippet struct {
@@ -115,11 +145,13 @@ func Run(opts Options) (Result, error) {
 	query := parseQuery(opts.Query)
 	if query.empty() {
 		candidates = readCandidateMetadata(candidates, opts.TitleSource)
+		files, total, truncated := applyMaxFiles(recentFiles(candidates), opts.MaxFiles)
 		return Result{
-			Protocol: ProtocolVersion,
-			Query:    opts.Query,
-			Files:    recentFiles(candidates),
-			Warnings: warnings,
+			Protocol:   ProtocolVersion,
+			Files:      files,
+			TotalFiles: total,
+			Truncated:  truncated,
+			Warnings:   warnings,
 		}, nil
 	}
 
@@ -176,12 +208,28 @@ func Run(opts Options) (Result, error) {
 			Snippets:   snippets,
 		})
 	}
+	files, total, truncated := applyMaxFiles(files, opts.MaxFiles)
 	return Result{
-		Protocol: ProtocolVersion,
-		Query:    opts.Query,
-		Files:    files,
-		Warnings: warnings,
+		Protocol:   ProtocolVersion,
+		Files:      files,
+		TotalFiles: total,
+		Truncated:  truncated,
+		Warnings:   warnings,
 	}, nil
+}
+
+// applyMaxFiles caps files to at most maxFiles entries, the single place
+// that implements the cap so both the empty-query and main match paths
+// share identical truncation behavior.  maxFiles <= 0 means unlimited (0 is
+// the documented sentinel; normalizeOptions already rejects negative
+// values before this is ever called with one).  total is the pre-cap count
+// and truncated reports whether files were dropped.
+func applyMaxFiles(files []FileMatch, maxFiles int) (capped []FileMatch, total int, truncated bool) {
+	total = len(files)
+	if maxFiles <= 0 || total <= maxFiles {
+		return files, total, false
+	}
+	return files[:maxFiles], total, true
 }
 
 // normalizeOptions fills in derived defaults and validates the numeric
@@ -211,6 +259,12 @@ func normalizeOptions(opts Options) (Options, []string) {
 			"snippets-when-few %d is negative; using default %d",
 			opts.SnippetsWhenFew, DefaultSnippetsWhenFew))
 		opts.SnippetsWhenFew = DefaultSnippetsWhenFew
+	}
+	if opts.MaxFiles < 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"max-files %d is negative; using default %d",
+			opts.MaxFiles, DefaultMaxFiles))
+		opts.MaxFiles = DefaultMaxFiles
 	}
 	return opts, warnings
 }

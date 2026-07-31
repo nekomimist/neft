@@ -62,6 +62,9 @@ Run `M-x neft`.
 - `neft-many-results-threshold`: switch point for compact snippets.
 - `neft-snippets-when-many`: snippets per file for broad matches.
 - `neft-snippets-when-few`: snippets per file for narrow matches.
+- `neft-max-files`: cap on files returned per search, defaulting to 500; `0`
+  means unlimited.  When the cap truncates a response, a notice is shown
+  above the results.
 - `neft-restore-window-configuration`: restore the previous window layout when
   quitting or killing the neft buffer.
 - `neft-show-file-path-in-echo-area`: show the file path in the echo area when
@@ -73,7 +76,7 @@ Run `M-x neft`.
 The executable can be used directly:
 
 ```sh
-neft search --query="kensaku memo" --root="$HOME/notes" --extension=org --case-sensitive=false --use-org-title=true --format=json
+neft search --query="kensaku memo" --root="$HOME/notes" --extension=org --case-sensitive=false --use-org-title=true --max-files=500 --format=json
 ```
 
 The output is JSON containing matched files, tags, snippet lines, line numbers,

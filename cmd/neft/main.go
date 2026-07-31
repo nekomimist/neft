@@ -54,6 +54,7 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 	var manyThreshold int
 	var snippetsWhenMany int
 	var snippetsWhenFew int
+	var maxFiles int
 
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -67,6 +68,7 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 	fs.IntVar(&manyThreshold, "many-threshold", search.DefaultManyThreshold, "file-count threshold for compact snippets")
 	fs.IntVar(&snippetsWhenMany, "snippets-when-many", search.DefaultSnippetsWhenMany, "snippets per file for many results")
 	fs.IntVar(&snippetsWhenFew, "snippets-when-few", search.DefaultSnippetsWhenFew, "snippets per file for few results")
+	fs.IntVar(&maxFiles, "max-files", search.DefaultMaxFiles, "cap on files returned per search (0 = unlimited)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -92,6 +94,7 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 		ManyThreshold:    manyThreshold,
 		SnippetsWhenMany: snippetsWhenMany,
 		SnippetsWhenFew:  snippetsWhenFew,
+		MaxFiles:         maxFiles,
 	})
 	if err != nil {
 		return err

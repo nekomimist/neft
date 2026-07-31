@@ -95,7 +95,7 @@ func TestRunValidSearchWritesJSONToStdout(t *testing.T) {
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
 	}
-	if !strings.Contains(stdout.String(), `"protocol":1`) {
+	if !strings.Contains(stdout.String(), `"protocol":2`) {
 		t.Fatalf("stdout = %q, want protocol field", stdout.String())
 	}
 }

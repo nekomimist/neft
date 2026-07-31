@@ -64,3 +64,10 @@
   `--snippets-when-few` instead of silently substituting the default; only
   genuinely negative values are clamped now, and clamping adds a warning to
   the response instead of failing silently.
+- Add `--max-files`/`neft-max-files` to cap how many files a search response
+  carries (default 500, `0` = unlimited); responses now report `total_files`
+  and `truncated`, and the Emacs UI shows a "Showing N of M files" notice
+  above the results when the cap is hit.  **Breaking:** bumps the JSON
+  protocol to 2 — the response no longer has a `query` field, and `tags`/
+  `snippets` are now always arrays (`[]`, never `null`).  Run `make build`
+  after updating the package.
