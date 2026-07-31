@@ -19,9 +19,23 @@ import (
 // having to locate the module root.
 var (
 	e2eBinaryOnce sync.Once
+	e2eBinaryDir  string
 	e2eBinaryPath string
 	e2eBinaryErr  error
 )
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if e2eBinaryDir != "" {
+		if err := os.RemoveAll(e2eBinaryDir); err != nil {
+			fmt.Fprintf(os.Stderr, "removing e2e binary directory: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}
+	os.Exit(code)
+}
 
 func e2eBinary(t *testing.T) string {
 	t.Helper()
@@ -34,6 +48,7 @@ func e2eBinary(t *testing.T) string {
 			e2eBinaryErr = err
 			return
 		}
+		e2eBinaryDir = dir
 		path := filepath.Join(dir, "neft")
 		cmd := exec.Command("go", "build", "-o", path, ".")
 		out, err := cmd.CombinedOutput()
