@@ -476,6 +476,43 @@
     (should-not (string-match-p "unreadable output" text))
     (should-not (string-match-p "warning: noise" text))))
 
+(ert-deftest neft-search-decodes-utf8-output-under-non-utf8-locale ()
+  "Explicit `:coding utf-8' on the search processes must win over the
+locale-derived `default-process-coding-system', so multibyte titles,
+snippet text, and rune-offset match ranges all decode correctly."
+  (let ((script (make-temp-file
+                 "neft-program" nil ".sh"
+                 (concat "#!/bin/sh\n"
+                         "echo '{\"protocol\":1,\"query\":\"\",\"files\":"
+                         "[{\"path\":\"/tmp/a.org\",\"title\":\"日本語タイトル\","
+                         "\"match_count\":1,\"snippets\":[{\"line\":1,"
+                         "\"text\":\"検索 test\",\"matches\":"
+                         "[{\"start\":0,\"end\":2}]}]}]}'\n"))))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (with-temp-buffer
+          (neft-mode)
+          (setq neft--query "")
+          (neft--render-empty)
+          (let ((neft-directories '("/tmp"))
+                (neft-program script)
+                (default-process-coding-system '(iso-latin-1 . iso-latin-1)))
+            (neft--start-search))
+          (let ((deadline (+ (float-time) 5)))
+            (while (and (< (float-time) deadline)
+                        (process-live-p neft--process))
+              (accept-process-output neft--process 0.05))
+            (while (and (< (float-time) deadline)
+                        (equal (buffer-string) "\n\n"))
+              (accept-process-output nil 0.05)))
+          (should (string-match-p "日本語タイトル" (buffer-string)))
+          (goto-char (point-min))
+          (should (search-forward "検索" nil t))
+          (let ((face (get-text-property (match-beginning 0) 'face)))
+            (should (or (eq face 'neft-match-face)
+                        (memq 'neft-match-face face)))))
+      (delete-file script))))
+
 (ert-deftest neft-query-markers-track-end-insertion ()
   (with-temp-buffer
     (neft-mode)

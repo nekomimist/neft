@@ -48,3 +48,6 @@
   can move point in front of it.  **Breaking:** the `neft-move-beginning-of-line`
   command is gone; the standard `move-beginning-of-line` now stops at the query
   start on its own, so remove any personal binding to the old command.
+- Fix search process output decoding to always use UTF-8, regardless of the
+  locale-derived `default-process-coding-system`, so match highlight offsets
+  no longer drift on non-UTF-8 locales.

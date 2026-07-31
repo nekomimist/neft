@@ -392,6 +392,7 @@ command can move point in front of it.")
                   :name "neft-stderr"
                   :buffer nil
                   :noquery t
+                  :coding 'utf-8
                   :filter #'neft--process-filter
                   :sentinel #'ignore)))
     (process-put stderr 'neft-output nil)
@@ -401,6 +402,7 @@ command can move point in front of it.")
            :buffer nil
            :command (cons neft-program args)
            :noquery t
+           :coding 'utf-8
            :filter #'neft--process-filter
            :sentinel #'neft--process-sentinel
            :stderr stderr))
