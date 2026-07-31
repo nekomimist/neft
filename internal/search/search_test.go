@@ -419,9 +419,12 @@ func TestRunMatchesCaseInsensitivelyByDefault(t *testing.T) {
 	writeFile(t, filepath.Join(root, "mixed.org"), "Needle\n")
 
 	result, err := Run(Options{
-		Query:     "needle",
-		Roots:     []string{root},
-		Recursive: true,
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -528,9 +531,12 @@ func TestRunKeepsFilesWithOverlongLines(t *testing.T) {
 	writeFile(t, filepath.Join(root, "big.org"), long+"\nneedle here\n")
 
 	result, err := Run(Options{
-		Query:     "needle",
-		Roots:     []string{root},
-		Recursive: true,
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -580,9 +586,12 @@ func TestRunHighlightsEveryMatchInLine(t *testing.T) {
 	writeFile(t, filepath.Join(root, "multi.org"), "needle and needle again\n")
 
 	result, err := Run(Options{
-		Query:     "needle",
-		Roots:     []string{root},
-		Recursive: true,
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -605,9 +614,12 @@ func TestRunHighlightsRepeatedJapaneseMatchesWithRuneOffsets(t *testing.T) {
 	writeFile(t, filepath.Join(root, "jp.org"), "検索 and 検索\n")
 
 	result, err := Run(Options{
-		Query:     "kensaku",
-		Roots:     []string{root},
-		Recursive: true,
+		Query:            "kensaku",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    DefaultManyThreshold,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -670,6 +682,121 @@ func TestRunReportsProtocolVersion(t *testing.T) {
 		if result.Protocol != ProtocolVersion {
 			t.Fatalf("query %q protocol = %d, want %d", query, result.Protocol, ProtocolVersion)
 		}
+	}
+}
+
+func TestNormalizeOptionsHonorsExplicitZeroSnippetCounts(t *testing.T) {
+	opts, warnings := normalizeOptions(Options{
+		ManyThreshold:    0,
+		SnippetsWhenMany: 0,
+		SnippetsWhenFew:  0,
+	})
+	if opts.ManyThreshold != 0 || opts.SnippetsWhenMany != 0 || opts.SnippetsWhenFew != 0 {
+		t.Fatalf("opts = %#v, want explicit zeros preserved", opts)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %#v, want none for explicit zeros", warnings)
+	}
+}
+
+func TestNormalizeOptionsClampsNegativeValuesWithWarnings(t *testing.T) {
+	opts, warnings := normalizeOptions(Options{
+		ManyThreshold:    -1,
+		SnippetsWhenMany: -2,
+		SnippetsWhenFew:  -3,
+	})
+	if opts.ManyThreshold != DefaultManyThreshold {
+		t.Fatalf("ManyThreshold = %d, want default %d", opts.ManyThreshold, DefaultManyThreshold)
+	}
+	if opts.SnippetsWhenMany != DefaultSnippetsWhenMany {
+		t.Fatalf("SnippetsWhenMany = %d, want default %d", opts.SnippetsWhenMany, DefaultSnippetsWhenMany)
+	}
+	if opts.SnippetsWhenFew != DefaultSnippetsWhenFew {
+		t.Fatalf("SnippetsWhenFew = %d, want default %d", opts.SnippetsWhenFew, DefaultSnippetsWhenFew)
+	}
+	if len(warnings) != 3 {
+		t.Fatalf("warnings = %#v, want 3", warnings)
+	}
+}
+
+func TestRunHonorsExplicitZeroSnippetsWhenMany(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\nneedle\n")
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    1,
+		SnippetsWhenMany: 0,
+		SnippetsWhenFew:  5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1: %#v", len(result.Files), result.Files)
+	}
+	if len(result.Files[0].Snippets) != 0 {
+		t.Fatalf("snippets = %d, want 0", len(result.Files[0].Snippets))
+	}
+	if result.Files[0].MatchCount != 2 {
+		t.Fatalf("match count = %d, want 2", result.Files[0].MatchCount)
+	}
+	if len(result.Warnings) != 0 {
+		t.Fatalf("warnings = %#v, want none", result.Warnings)
+	}
+}
+
+func TestRunManyThresholdZeroAlwaysUsesCompactMode(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\nneedle\nneedle\n")
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    0,
+		SnippetsWhenMany: 1,
+		SnippetsWhenFew:  5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 {
+		t.Fatalf("files = %d, want 1: %#v", len(result.Files), result.Files)
+	}
+	if len(result.Files[0].Snippets) != 1 {
+		t.Fatalf("snippets = %d, want 1 (compact mode via ManyThreshold=0)", len(result.Files[0].Snippets))
+	}
+	if result.Files[0].MatchCount != 3 {
+		t.Fatalf("match count = %d, want 3", result.Files[0].MatchCount)
+	}
+}
+
+func TestRunNegativeSnippetOptionsProduceWarning(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\n")
+
+	result, err := Run(Options{
+		Query:            "needle",
+		Roots:            []string{root},
+		Recursive:        true,
+		ManyThreshold:    -5,
+		SnippetsWhenMany: DefaultSnippetsWhenMany,
+		SnippetsWhenFew:  DefaultSnippetsWhenFew,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, warning := range result.Warnings {
+		if strings.Contains(warning, "many-threshold") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %#v, want a many-threshold warning", result.Warnings)
 	}
 }
 

@@ -60,3 +60,7 @@
   example, a flag `neft.el` passes that an older binary does not know yet)
   and append the rebuild hint to the failure message instead of showing the
   raw flag error alone.
+- Honor an explicit `0` for `--many-threshold`, `--snippets-when-many`, and
+  `--snippets-when-few` instead of silently substituting the default; only
+  genuinely negative values are clamped now, and clamping adds a warning to
+  the response instead of failing silently.

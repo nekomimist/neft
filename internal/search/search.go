@@ -3,6 +3,7 @@ package search
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -37,6 +38,19 @@ type Options struct {
 	SnippetsWhenMany int
 	SnippetsWhenFew  int
 }
+
+// DefaultManyThreshold, DefaultSnippetsWhenMany, and DefaultSnippetsWhenFew
+// are the built-in defaults substituted when the corresponding Options field
+// is negative (an unset field is zero, and zero is now a valid, honored
+// value rather than a stand-in for "use the default"; see normalizeOptions).
+// cmd/neft's flag defaults reference these same constants so the values are
+// only hand-copied in one further place: the neft.el defcustoms, which have
+// no way to import a Go constant.
+const (
+	DefaultManyThreshold    = 50
+	DefaultSnippetsWhenMany = 1
+	DefaultSnippetsWhenFew  = 5
+)
 
 type TitleSource int
 
@@ -92,11 +106,12 @@ type fileScan struct {
 }
 
 func Run(opts Options) (Result, error) {
-	opts = normalizeOptions(opts)
+	opts, optionWarnings := normalizeOptions(opts)
 	candidates, warnings, err := collectCandidates(opts.Roots, opts.Recursive, opts.Extensions)
 	if err != nil {
 		return Result{}, err
 	}
+	warnings = append(optionWarnings, warnings...)
 	query := parseQuery(opts.Query)
 	if query.empty() {
 		candidates = readCandidateMetadata(candidates, opts.TitleSource)
@@ -169,18 +184,35 @@ func Run(opts Options) (Result, error) {
 	}, nil
 }
 
-func normalizeOptions(opts Options) Options {
+// normalizeOptions fills in derived defaults and validates the numeric
+// tuning fields.  Zero is a legitimate, honored value for ManyThreshold,
+// SnippetsWhenMany, and SnippetsWhenFew (0 snippets means the file heading
+// and match_count only; ManyThreshold 0 means always use the compact "many"
+// snippet mode).  Only genuinely negative values are invalid; those are
+// clamped to the exported defaults and reported through the returned
+// warnings so the client is not left silently guessing.
+func normalizeOptions(opts Options) (Options, []string) {
 	opts.Extensions = normalizeExtensions(opts.Extensions)
-	if opts.ManyThreshold <= 0 {
-		opts.ManyThreshold = 50
+	var warnings []string
+	if opts.ManyThreshold < 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"many-threshold %d is negative; using default %d",
+			opts.ManyThreshold, DefaultManyThreshold))
+		opts.ManyThreshold = DefaultManyThreshold
 	}
-	if opts.SnippetsWhenMany <= 0 {
-		opts.SnippetsWhenMany = 1
+	if opts.SnippetsWhenMany < 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"snippets-when-many %d is negative; using default %d",
+			opts.SnippetsWhenMany, DefaultSnippetsWhenMany))
+		opts.SnippetsWhenMany = DefaultSnippetsWhenMany
 	}
-	if opts.SnippetsWhenFew <= 0 {
-		opts.SnippetsWhenFew = 5
+	if opts.SnippetsWhenFew < 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"snippets-when-few %d is negative; using default %d",
+			opts.SnippetsWhenFew, DefaultSnippetsWhenFew))
+		opts.SnippetsWhenFew = DefaultSnippetsWhenFew
 	}
-	return opts
+	return opts, warnings
 }
 
 func normalizeExtensions(extensions []string) []string {

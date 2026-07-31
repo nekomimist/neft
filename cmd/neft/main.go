@@ -64,9 +64,9 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&recursive, "recursive", true, "search child directories recursively")
 	fs.BoolVar(&caseSensitive, "case-sensitive", false, "match case sensitively")
 	fs.BoolVar(&useOrgTitle, "use-org-title", true, "prefer #+title metadata over filename-derived titles")
-	fs.IntVar(&manyThreshold, "many-threshold", 50, "file-count threshold for compact snippets")
-	fs.IntVar(&snippetsWhenMany, "snippets-when-many", 1, "snippets per file for many results")
-	fs.IntVar(&snippetsWhenFew, "snippets-when-few", 5, "snippets per file for few results")
+	fs.IntVar(&manyThreshold, "many-threshold", search.DefaultManyThreshold, "file-count threshold for compact snippets")
+	fs.IntVar(&snippetsWhenMany, "snippets-when-many", search.DefaultSnippetsWhenMany, "snippets per file for many results")
+	fs.IntVar(&snippetsWhenFew, "snippets-when-few", search.DefaultSnippetsWhenFew, "snippets per file for few results")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

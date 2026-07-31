@@ -63,17 +63,29 @@ Extensions may be written with or without a leading dot."
   :group 'neft)
 
 (defcustom neft-many-results-threshold 50
-  "File-count threshold where neft switches to compact snippets."
+  "File-count threshold where neft switches to compact snippets.
+
+0 means always use the compact snippet mode.  This default mirrors
+`search.DefaultManyThreshold' in the Go executable, which is the
+source of truth; the two are not linked automatically."
   :type 'integer
   :group 'neft)
 
 (defcustom neft-snippets-when-many 1
-  "Snippet count per file when many files match."
+  "Snippet count per file when many files match.
+
+0 means show no snippets, just the file heading and match count.  This
+default mirrors `search.DefaultSnippetsWhenMany' in the Go executable,
+which is the source of truth; the two are not linked automatically."
   :type 'integer
   :group 'neft)
 
 (defcustom neft-snippets-when-few 5
-  "Snippet count per file when fewer files match."
+  "Snippet count per file when fewer files match.
+
+0 means show no snippets, just the file heading and match count.  This
+default mirrors `search.DefaultSnippetsWhenFew' in the Go executable,
+which is the source of truth; the two are not linked automatically."
   :type 'integer
   :group 'neft)
 
