@@ -49,7 +49,7 @@ roots for files with configured extensions.
 Emacs calls:
 
 ```sh
-neft search --query QUERY --root DIR --extension EXT --case-sensitive BOOL --use-org-title BOOL --format json
+neft search --query=QUERY --root=DIR --extension=EXT --case-sensitive=BOOL --use-org-title=BOOL --format=json
 ```
 
 Multiple `--root` and `--extension` flags are accepted.  When no extension is

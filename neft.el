@@ -457,19 +457,19 @@ command can move point in front of it.")
   (append
    (list "search"
          (format "--query=%s" query)
-         "--format" "json"
+         "--format=json"
          (format "--recursive=%s" (if neft-recursive "true" "false"))
          (format "--case-sensitive=%s" (if neft-case-sensitive "true" "false"))
          (format "--use-org-title=%s" (if neft-use-org-title "true" "false"))
-         "--many-threshold" (number-to-string neft-many-results-threshold)
-         "--snippets-when-many" (number-to-string neft-snippets-when-many)
-         "--snippets-when-few" (number-to-string neft-snippets-when-few))
+         (format "--many-threshold=%s" (number-to-string neft-many-results-threshold))
+         (format "--snippets-when-many=%s" (number-to-string neft-snippets-when-many))
+         (format "--snippets-when-few=%s" (number-to-string neft-snippets-when-few)))
    (cl-mapcan (lambda (extension)
                 (when-let* ((extension (string-trim extension))
                             ((not (string-empty-p extension))))
-                  (list "--extension" extension)))
+                  (list (format "--extension=%s" extension))))
               neft-file-extensions)
-   (cl-mapcan (lambda (dir) (list "--root" (expand-file-name dir)))
+   (cl-mapcan (lambda (dir) (list (format "--root=%s" (expand-file-name dir))))
               neft-directories)))
 
 (defun neft--handle-output (output)

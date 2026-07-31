@@ -51,3 +51,5 @@
 - Fix search process output decoding to always use UTF-8, regardless of the
   locale-derived `default-process-coding-system`, so match highlight offsets
   no longer drift on non-UTF-8 locales.
+- Pass every executable flag as `--flag=value` instead of mixing that form
+  with two-token `--flag value` invocations.

@@ -73,7 +73,7 @@ Run `M-x neft`.
 The executable can be used directly:
 
 ```sh
-neft search --query "kensaku memo" --root ~/notes --extension org --case-sensitive=false --use-org-title=true --format json
+neft search --query="kensaku memo" --root="$HOME/notes" --extension=org --case-sensitive=false --use-org-title=true --format=json
 ```
 
 The output is JSON containing matched files, tags, snippet lines, line numbers,
