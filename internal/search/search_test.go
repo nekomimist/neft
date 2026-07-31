@@ -750,6 +750,45 @@ func TestRunHonorsExplicitZeroSnippetsWhenMany(t *testing.T) {
 	}
 }
 
+func TestRunKeepsEnoughSnippetsForEitherDensityMode(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "one.org"), "needle\nneedle\nneedle\n")
+
+	tests := []struct {
+		name          string
+		manyThreshold int
+		wantSnippets  int
+	}{
+		{name: "many limit can exceed few limit", manyThreshold: 1, wantSnippets: 2},
+		{name: "few limit still trims collected snippets", manyThreshold: 2, wantSnippets: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Run(Options{
+				Query:            "needle",
+				Roots:            []string{root},
+				Recursive:        true,
+				ManyThreshold:    tt.manyThreshold,
+				SnippetsWhenMany: 2,
+				SnippetsWhenFew:  0,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Files) != 1 {
+				t.Fatalf("files = %d, want 1: %#v", len(result.Files), result.Files)
+			}
+			if got := len(result.Files[0].Snippets); got != tt.wantSnippets {
+				t.Fatalf("snippets = %d, want %d", got, tt.wantSnippets)
+			}
+			if result.Files[0].MatchCount != 3 {
+				t.Fatalf("match count = %d, want 3", result.Files[0].MatchCount)
+			}
+		})
+	}
+}
+
 func TestRunManyThresholdZeroAlwaysUsesCompactMode(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "one.org"), "needle\nneedle\nneedle\n")

@@ -463,6 +463,19 @@
                   (snippets . nil))))))
     (should-not (string-match-p "Showing" (buffer-string)))))
 
+(ert-deftest neft-parse-output-fallback-decodes-json-false-as-nil ()
+  (let ((original-fboundp (symbol-function 'fboundp)))
+    (cl-letf (((symbol-function 'fboundp)
+               (lambda (symbol)
+                 (if (eq symbol 'json-parse-string)
+                     nil
+                   (funcall original-fboundp symbol)))))
+      (let ((result
+             (neft--parse-output
+              "{\"protocol\":2,\"files\":[],\"total_files\":0,\"truncated\":false}")))
+        (should (assq 'truncated result))
+        (should-not (alist-get 'truncated result))))))
+
 (ert-deftest neft-handle-output-rejects-protocol-mismatch ()
   (with-temp-buffer
     (neft-mode)

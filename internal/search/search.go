@@ -162,6 +162,7 @@ func Run(opts Options) (Result, error) {
 			return Result{}, err
 		}
 	}
+	scanSnippetLimit := max(opts.SnippetsWhenMany, opts.SnippetsWhenFew)
 	scans := make([]fileScan, 0)
 	for _, c := range candidates {
 		if len(query.tagTerms) > 0 {
@@ -174,7 +175,7 @@ func Run(opts Options) (Result, error) {
 			scans = append(scans, fileScan{candidate: c})
 			continue
 		}
-		scan, err := scanFile(c, matchers, opts.SnippetsWhenFew, opts.TitleSource)
+		scan, err := scanFile(c, matchers, scanSnippetLimit, opts.TitleSource)
 		if err != nil {
 			continue
 		}

@@ -549,7 +549,8 @@ output and blocking to drain it first would be pointless."
                          :false-object nil)
     (let ((json-object-type 'alist)
           (json-array-type 'list)
-          (json-key-type 'symbol))
+          (json-key-type 'symbol)
+          (json-false nil))
       (json-read-from-string output))))
 
 (defun neft--render-empty ()

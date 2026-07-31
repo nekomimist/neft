@@ -71,3 +71,7 @@
   protocol to 2 — the response no longer has a `query` field, and `tags`/
   `snippets` are now always arrays (`[]`, never `null`).  Run `make build`
   after updating the package.
+- Fix non-native JSON decoding so `truncated: false` does not show a false
+  truncation notice on Emacs builds without `json-parse-string`.
+- Keep the broad- and narrow-result snippet limits independent when
+  `neft-snippets-when-many` is greater than `neft-snippets-when-few`.
