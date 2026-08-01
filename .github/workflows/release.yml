@@ -48,10 +48,22 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      # Published with the preinstalled gh CLI rather than a third-party
+      # action, so the repository can keep Actions restricted to
+      # GitHub-owned actions only.
+      - name: Publish release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          files: artifacts/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/neft-*.tar.gz artifacts/neft-*.tar.gz.sha256)
+          if [ "${#files[@]}" -ne 4 ]; then
+            echo "expected 4 release assets, found ${#files[@]}: ${files[*]}" >&2
+            exit 1
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            "${files[@]}"
