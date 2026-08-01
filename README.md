@@ -14,8 +14,8 @@ buffer.
 
 neft owes its architecture to [Xeft](https://github.com/casouri/xeft):
 pairing an Emacs front end with an external native search engine, rather than
-implementing search in Elisp, is the same split Xeft uses (there, a Rust/Tantivy
-engine; here, a Go executable).
+implementing search in Elisp, is the same split Xeft uses (there, a C++
+dynamic module wrapping [Xapian](https://xapian.org/); here, a Go executable).
 
 What neft does differently: it is oriented around
 [Denote](https://protesilaos.com/emacs/denote) metadata and filename
