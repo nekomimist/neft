@@ -1109,6 +1109,253 @@ runtime.  Skips (does not fail) when `bin/neft' has not been built."
           (kill-buffer))
       (ignore-errors (delete-file file)))))
 
+(ert-deftest neft-platform-slug-detects-linux-amd64 ()
+  (let ((system-type 'gnu/linux)
+        (system-configuration "x86_64-pc-linux-gnu"))
+    (should (equal (neft--platform-slug) "linux-amd64"))))
+
+(ert-deftest neft-platform-slug-detects-linux-arm64 ()
+  (let ((system-type 'gnu/linux)
+        (system-configuration "aarch64-unknown-linux-gnu"))
+    (should (equal (neft--platform-slug) "linux-arm64"))))
+
+(ert-deftest neft-platform-slug-errors-on-unsupported-system ()
+  (let ((system-type 'windows-nt)
+        (system-configuration "x86_64-w64-mingw32"))
+    (should-error (neft--platform-slug) :type 'user-error)))
+
+(ert-deftest neft-asset-url-matches-release-template ()
+  (let ((neft--package-version-cache "1.2.3")
+        (neft-download-base-url
+         "https://github.com/nekomimist/neft/releases/download/")
+        (system-type 'gnu/linux)
+        (system-configuration "x86_64-pc-linux-gnu"))
+    (should (equal (neft--asset-url)
+                   (concat "https://github.com/nekomimist/neft/releases/"
+                           "download/v1.2.3/neft-v1.2.3-linux-amd64.tar.gz")))
+    (should (equal (neft--asset-url ".sha256")
+                   (concat "https://github.com/nekomimist/neft/releases/"
+                           "download/v1.2.3/neft-v1.2.3-linux-amd64.tar.gz"
+                           ".sha256")))))
+
+(ert-deftest neft-version-probe-parses-json-output ()
+  (let ((neft--version-probe-cache (make-hash-table :test 'equal))
+        (script (make-temp-file
+                 "neft-version-probe" nil ".sh"
+                 (concat "#!/bin/sh\n"
+                         "echo '{\"version\":\"v0.1.0\",\"protocol\":2}'\n"))))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (let ((probe (neft--version-probe script)))
+          (should (equal (alist-get 'version probe) "v0.1.0"))
+          (should (equal (alist-get 'protocol probe) 2)))
+      (delete-file script))))
+
+(ert-deftest neft-version-probe-returns-nil-on-nonzero-exit ()
+  (let ((neft--version-probe-cache (make-hash-table :test 'equal))
+        (script (make-temp-file "neft-version-probe" nil ".sh"
+                                "#!/bin/sh\nexit 1\n")))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (should-not (neft--version-probe script))
+      (delete-file script))))
+
+(ert-deftest neft-version-probe-shells-out-only-once-per-program ()
+  (let ((neft--version-probe-cache (make-hash-table :test 'equal))
+        (script (make-temp-file
+                 "neft-version-probe" nil ".sh"
+                 (concat "#!/bin/sh\n"
+                         "echo '{\"version\":\"v0.1.0\",\"protocol\":2}'\n")))
+        (calls 0))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (let ((original (symbol-function 'call-process)))
+          (cl-letf (((symbol-function 'call-process)
+                     (lambda (&rest args)
+                       (cl-incf calls)
+                       (apply original args))))
+            (neft--version-probe script)
+            (neft--version-probe script)
+            (should (= calls 1))))
+      (delete-file script))))
+
+(ert-deftest neft-verify-checksum-accepts-matching-hash ()
+  (let ((file (make-temp-file "neft-checksum" nil ".bin")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "hello world"))
+          (let ((hash (with-temp-buffer
+                        (insert-file-contents-literally file)
+                        (secure-hash 'sha256 (current-buffer)))))
+            (neft--verify-checksum file hash)
+            (neft--verify-checksum file (upcase hash))))
+      (delete-file file))))
+
+(ert-deftest neft-verify-checksum-rejects-mismatched-hash ()
+  (let ((file (make-temp-file "neft-checksum" nil ".bin")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "hello world"))
+          (should-error (neft--verify-checksum file (make-string 64 ?0))
+                        :type 'user-error))
+      (delete-file file))))
+
+(ert-deftest neft-extract-tarball-installs-executable ()
+  (let* ((src-dir (make-temp-file "neft-extract-src" t))
+         (dest-dir (expand-file-name "dest" src-dir))
+         (archive (expand-file-name "neft.tar.gz" src-dir))
+         (bin (expand-file-name "neft" src-dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file bin (insert "#!/bin/sh\necho hi\n"))
+          (set-file-modes bin #o755)
+          (let ((default-directory (file-name-as-directory src-dir)))
+            (should (= 0 (call-process "tar" nil nil nil "-czf" archive "neft"))))
+          (let ((result (neft--extract-tarball archive dest-dir)))
+            (should (equal result (expand-file-name "neft" dest-dir)))
+            (should (file-executable-p result))))
+      (delete-directory src-dir t))))
+
+(defun neft-test--make-fixture-tarball (fixture-dir)
+  "Build a `neft.tar.gz' fixture archive under FIXTURE-DIR.
+Return the archive's path."
+  (let ((bin (expand-file-name "neft" fixture-dir))
+        (archive (expand-file-name "neft.tar.gz" fixture-dir)))
+    (with-temp-file bin (insert "#!/bin/sh\necho hi\n"))
+    (set-file-modes bin #o755)
+    (let ((default-directory (file-name-as-directory fixture-dir)))
+      (should (= 0 (call-process "tar" nil nil nil "-czf" archive "neft"))))
+    archive))
+
+(ert-deftest neft-install-binary-installs-verified-executable ()
+  (let* ((fixture-dir (make-temp-file "neft-install-fixture" t))
+         (archive (neft-test--make-fixture-tarball fixture-dir))
+         (neft-binary-directory (expand-file-name "install" fixture-dir))
+         (neft--version-probe-cache (make-hash-table :test 'equal))
+         (neft--binary-verified (make-hash-table :test 'equal))
+         (neft--package-version-cache "1.2.3")
+         (system-type 'gnu/linux)
+         (system-configuration "x86_64-pc-linux-gnu"))
+    (unwind-protect
+        (let* ((hash (with-temp-buffer
+                       (insert-file-contents-literally archive)
+                       (secure-hash 'sha256 (current-buffer))))
+               (checksum-line (format "%s  neft-v1.2.3-linux-amd64.tar.gz\n" hash)))
+          (cl-letf (((symbol-function 'neft--download-file)
+                     (lambda (url dest)
+                       (if (string-suffix-p ".sha256" url)
+                           (with-temp-file dest (insert checksum-line))
+                         (copy-file archive dest t)))))
+            (neft-install-binary))
+          (let ((installed (expand-file-name "neft" neft-binary-directory)))
+            (should (file-executable-p installed))))
+      (delete-directory fixture-dir t))))
+
+(ert-deftest neft-install-binary-signals-on-checksum-mismatch ()
+  (let* ((fixture-dir (make-temp-file "neft-install-fixture" t))
+         (archive (neft-test--make-fixture-tarball fixture-dir))
+         (neft-binary-directory (expand-file-name "install" fixture-dir))
+         (neft--version-probe-cache (make-hash-table :test 'equal))
+         (neft--binary-verified (make-hash-table :test 'equal))
+         (neft--package-version-cache "1.2.3")
+         (system-type 'gnu/linux)
+         (system-configuration "x86_64-pc-linux-gnu"))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'neft--download-file)
+                     (lambda (url dest)
+                       (if (string-suffix-p ".sha256" url)
+                           (with-temp-file dest
+                             (insert (make-string 64 ?0) "  bogus\n"))
+                         (copy-file archive dest t)))))
+            (should-error (neft-install-binary) :type 'user-error))
+          (should-not (file-exists-p (expand-file-name "neft" neft-binary-directory))))
+      (delete-directory fixture-dir t))))
+
+(ert-deftest neft-resolve-program-prefers-absolute-executable ()
+  (let* ((dir (make-temp-file "neft-resolve" t))
+         (explicit (expand-file-name "explicit-neft" dir))
+         (downloaded-dir (expand-file-name "bin" dir))
+         (downloaded (expand-file-name "neft" downloaded-dir)))
+    (unwind-protect
+        (progn
+          (make-directory downloaded-dir t)
+          (with-temp-file explicit (insert "#!/bin/sh\n"))
+          (set-file-modes explicit #o755)
+          (with-temp-file downloaded (insert "#!/bin/sh\n"))
+          (set-file-modes downloaded #o755)
+          (let ((neft-program explicit)
+                (neft-binary-directory downloaded-dir))
+            (should (equal (neft--resolve-program) explicit))))
+      (delete-directory dir t))))
+
+(ert-deftest neft-resolve-program-falls-back-to-downloaded-copy ()
+  (let* ((dir (make-temp-file "neft-resolve" t))
+         (downloaded-dir (expand-file-name "bin" dir))
+         (downloaded (expand-file-name "neft" downloaded-dir)))
+    (unwind-protect
+        (progn
+          (make-directory downloaded-dir t)
+          (with-temp-file downloaded (insert "#!/bin/sh\n"))
+          (set-file-modes downloaded #o755)
+          (let ((neft-program "neft-does-not-exist-on-path-xyz")
+                (neft-binary-directory downloaded-dir))
+            (should (equal (neft--resolve-program) downloaded))))
+      (delete-directory dir t))))
+
+(ert-deftest neft-rebuild-hint-distinguishes-downloaded-binary ()
+  (let* ((dir (make-temp-file "neft-rebuild-hint" t))
+         (downloaded-dir (expand-file-name "bin" dir))
+         (downloaded (expand-file-name "neft" downloaded-dir))
+         (other (make-temp-file "neft-other" nil ".sh" "#!/bin/sh\n")))
+    (unwind-protect
+        (progn
+          (make-directory downloaded-dir t)
+          (with-temp-file downloaded (insert "#!/bin/sh\n"))
+          (set-file-modes downloaded #o755)
+          (set-file-modes other #o755)
+          (let ((neft-program downloaded)
+                (neft-binary-directory downloaded-dir))
+            (should (equal (neft--rebuild-hint)
+                           "Run `M-x neft-install-binary' to fetch a matching build.")))
+          (let ((neft-program other)
+                (neft-binary-directory downloaded-dir))
+            (should (equal (neft--rebuild-hint)
+                           "Rebuild the executable (make build) and check `neft-program'."))))
+      (delete-directory dir t)
+      (delete-file other))))
+
+(ert-deftest neft-ensure-binary-skips-prompt-when-already-verified ()
+  (let* ((script (make-temp-file "neft-ensure" nil ".sh" "#!/bin/sh\n"))
+         (neft--binary-verified (make-hash-table :test 'equal))
+         (neft--version-probe-cache (make-hash-table :test 'equal)))
+    (set-file-modes script #o755)
+    (unwind-protect
+        (progn
+          (puthash script t neft--binary-verified)
+          (let ((neft-program script)
+                (neft-auto-download-binary 'ask))
+            (cl-letf (((symbol-function 'y-or-n-p)
+                       (lambda (&rest _args) (error "should not prompt"))))
+              (should (neft--ensure-binary)))))
+      (delete-file script))))
+
+(ert-deftest neft-ensure-binary-always-installs-without-prompting ()
+  (let ((neft--binary-verified (make-hash-table :test 'equal))
+        (neft--version-probe-cache (make-hash-table :test 'equal))
+        (neft-program "neft-missing-xyz")
+        (neft-auto-download-binary 'always)
+        (installed nil))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (&rest _args) (error "should not prompt")))
+              ((symbol-function 'neft-install-binary)
+               (lambda () (setq installed t)))
+              ((symbol-function 'neft--resolve-program)
+               (lambda () nil))
+              ((symbol-function 'message) (lambda (&rest _args) nil)))
+      (neft--ensure-binary)
+      (should installed))))
+
 (provide 'neft-test)
 
 ;;; neft-test.el ends here

@@ -19,6 +19,8 @@
 (require 'cl-lib)
 (require 'json)
 (require 'subr-x)
+(require 'url)
+(require 'lisp-mnt)
 
 (defgroup neft nil
   "Fast text note search UI backed by the neft executable."
@@ -55,6 +57,30 @@ Extensions may be written with or without a leading dot."
 (defcustom neft-program "neft"
   "Path to the neft executable."
   :type 'file
+  :group 'neft)
+
+(defcustom neft-binary-directory (locate-user-emacs-file "neft/bin/")
+  "Directory where a downloaded neft executable is installed."
+  :type 'directory
+  :group 'neft)
+
+(defcustom neft-auto-download-binary 'ask
+  "Whether `neft' downloads a matching neft executable automatically.
+
+`ask' prompts before downloading.  `always' downloads without asking.
+`never' never downloads and only warns when no compatible executable
+is available."
+  :type '(choice (const :tag "Ask before downloading" ask)
+                 (const :tag "Always download automatically" always)
+                 (const :tag "Never download" never))
+  :group 'neft)
+
+(defcustom neft-download-base-url
+  "https://github.com/nekomimist/neft/releases/download/"
+  "Base URL used to download prebuilt neft executables.
+
+Override this to point at a mirror."
+  :type 'string
   :group 'neft)
 
 (defcustom neft-debounce-seconds 0.15
@@ -155,9 +181,264 @@ of truth; the two are not linked automatically."
 Search responses carrying a different `protocol' value are rejected
 with a prompt to rebuild the executable.")
 
-(defconst neft--rebuild-hint
-  "Rebuild the executable (make build) and check `neft-program'."
-  "Guidance shown when the neft executable appears to be stale.")
+(defconst neft--source-file (or load-file-name buffer-file-name)
+  "Path to this file, used to read the package version header.")
+
+(defconst neft--package-version-fallback "0.1.0"
+  "Package version used when the `Version:' header cannot be read.")
+
+(defvar neft--package-version-cache nil
+  "Cached result of `neft--package-version'.")
+
+(defun neft--package-version ()
+  "Return this package's version string from its own file header.
+The value is read once via `lm-header' against `neft--source-file' and
+cached in `neft--package-version-cache'.  When the header cannot be
+read, `neft--package-version-fallback' is used instead."
+  (or neft--package-version-cache
+      (setq neft--package-version-cache
+            (or (ignore-errors
+                  (lm-with-file neft--source-file
+                    (lm-header "version")))
+                neft--package-version-fallback))))
+
+(defun neft--release-tag ()
+  "Return the git release tag for this package's version, such as \"v0.1.0\"."
+  (concat "v" (neft--package-version)))
+
+(defun neft--platform-slug ()
+  "Return the platform slug for prebuilt neft downloads, such as \"linux-amd64\".
+Signal a `user-error' naming `system-type' and `system-configuration'
+and pointing at building from source with \"make build\" when either
+the operating system or the CPU architecture has no published
+prebuilt executable."
+  (let* ((os (cond
+              ((memq system-type '(gnu/linux gnu gnu/kfreebsd)) "linux")
+              (t nil)))
+         (raw-arch (car (split-string system-configuration "-")))
+         (arch (cond
+                ((member raw-arch '("x86_64" "amd64")) "amd64")
+                ((member raw-arch '("aarch64" "arm64")) "arm64")
+                (t nil))))
+    (unless (and os arch)
+      (user-error
+       "No prebuilt neft executable for system-type `%s' / system-configuration `%s'; build from source with `make build'"
+       system-type system-configuration))
+    (format "%s-%s" os arch)))
+
+(defun neft--asset-basename ()
+  "Return the base name of the neft release asset for this platform.
+The name has no extension, for example \"neft-v0.1.0-linux-amd64\"."
+  (format "neft-%s-%s" (neft--release-tag) (neft--platform-slug)))
+
+(defun neft--asset-url (&optional suffix)
+  "Return the download URL for the current platform's release asset.
+SUFFIX, when non-nil, is appended to the URL, for example \".sha256\"
+to fetch the checksum file instead of the tarball itself."
+  (format "%s%s/%s.tar.gz%s"
+          neft-download-base-url
+          (neft--release-tag)
+          (neft--asset-basename)
+          (or suffix "")))
+
+(defvar neft--version-probe-cache (make-hash-table :test 'equal)
+  "Memoization table mapping a program path to its version probe result.
+Each value is a cons cell of the form (t . RESULT), so a failed probe
+\(RESULT is nil) is distinguished from \"not probed yet\".")
+
+(defun neft--version-probe-1 (program)
+  "Run \"PROGRAM version --format=json\" and return its parsed output.
+Return nil when PROGRAM cannot be executed, exits with a non-zero
+status, or its output cannot be parsed as JSON."
+  (condition-case nil
+      (with-temp-buffer
+        (let ((status (call-process program nil t nil "version" "--format=json")))
+          (and (eql status 0)
+               (neft--parse-output (buffer-string)))))
+    (error nil)))
+
+(defun neft--version-probe (program)
+  "Return the parsed `version --format=json' output of PROGRAM.
+The result, including a failed probe, is memoized per PROGRAM for the
+current session in `neft--version-probe-cache' so a missing or
+incompatible executable is not reprobed on every call.  See
+`neft--clear-version-probe-cache' to reset the memo."
+  (let ((cached (gethash program neft--version-probe-cache)))
+    (if cached
+        (cdr cached)
+      (let ((result (neft--version-probe-1 program)))
+        (puthash program (cons t result) neft--version-probe-cache)
+        result))))
+
+(defun neft--clear-version-probe-cache ()
+  "Clear the memoized `neft--version-probe' results."
+  (clrhash neft--version-probe-cache))
+
+(defun neft--probe-compatible-p (probe)
+  "Return non-nil when PROBE reports this package's expected protocol.
+PROBE is a parsed `version --format=json' result, or nil."
+  (eql (alist-get 'protocol probe) neft--protocol-version))
+
+(defun neft--resolve-program ()
+  "Return the neft executable to run, or nil when none is available."
+  (or (and (file-name-absolute-p neft-program)
+           (file-executable-p neft-program)
+           neft-program)
+      (executable-find neft-program)
+      (let ((downloaded (expand-file-name "neft" neft-binary-directory)))
+        (and (file-executable-p downloaded) downloaded))))
+
+(defun neft--using-downloaded-binary-p ()
+  "Return non-nil when the resolved neft executable is a downloaded copy.
+\"Downloaded\" means the executable resolved by `neft--resolve-program'
+lives inside `neft-binary-directory'."
+  (let ((resolved (neft--resolve-program)))
+    (and resolved (file-in-directory-p resolved neft-binary-directory))))
+
+(defun neft--rebuild-hint ()
+  "Return guidance shown when the neft executable appears to be stale."
+  (if (neft--using-downloaded-binary-p)
+      "Run `M-x neft-install-binary' to fetch a matching build."
+    "Rebuild the executable (make build) and check `neft-program'."))
+
+(defun neft--download-file (url dest)
+  "Download URL and write its response body to DEST.
+Signal a `user-error' when URL cannot be reached at all or when its
+HTTP response status is outside the 200-299 range.  This is the only
+function in this package that touches the network, kept small and
+side-effect-focused so tests can stub it out."
+  (let ((buffer (url-retrieve-synchronously url t t 30)))
+    (unless buffer
+      (user-error "Could not reach %s" url))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-min))
+          (unless (looking-at "HTTP/[0-9.]+ \\([0-9]+\\)")
+            (user-error "Unexpected response from %s" url))
+          (let ((status (string-to-number (match-string 1))))
+            (unless (and (>= status 200) (< status 300))
+              (user-error "Download of %s failed with HTTP status %d" url status)))
+          (goto-char (point-min))
+          (unless (re-search-forward "\r?\n\r?\n" nil t)
+            (user-error "Could not find the end of HTTP headers for %s" url))
+          (write-region (point) (point-max) dest nil 'silent))
+      (kill-buffer buffer))))
+
+(defun neft--parse-sha256-file (text)
+  "Return the first whitespace-delimited field of TEXT.
+TEXT is the contents of a `sha256sum'-style checksum file, whose
+first field is the hex-encoded digest."
+  (car (split-string text nil t)))
+
+(defun neft--verify-checksum (file expected)
+  "Verify that FILE's SHA-256 digest matches EXPECTED.
+The comparison is case-insensitive.  Signal a `user-error' naming both
+digests when they differ."
+  (let ((actual (with-temp-buffer
+                  (insert-file-contents-literally file)
+                  (secure-hash 'sha256 (current-buffer)))))
+    (unless (string= (downcase actual) (downcase expected))
+      (user-error "Checksum mismatch for %s: expected %s, got %s"
+                  file expected actual))))
+
+(defun neft--extract-tarball (archive dest-dir)
+  "Extract the neft executable from ARCHIVE into DEST-DIR.
+Return the path to the extracted executable.  Signal a `user-error'
+when the \"tar\" program is not found on the variable `exec-path' or
+extraction fails."
+  (unless (executable-find "tar")
+    (user-error "The `tar' program is required to extract %s but was not found"
+                archive))
+  (make-directory dest-dir t)
+  (with-temp-buffer
+    (let ((status (call-process "tar" nil t nil "-xzf" archive "-C" dest-dir "neft")))
+      (unless (eql status 0)
+        (user-error "Failed to extract %s:\n%s" archive (buffer-string))))
+    (let ((bin (expand-file-name "neft" dest-dir)))
+      (set-file-modes bin #o755)
+      bin)))
+
+(defvar neft--binary-verified (make-hash-table :test 'equal)
+  "Set of neft executable paths already confirmed protocol-compatible.
+Used by `neft--ensure-binary' to avoid re-probing an executable that
+was already found compatible earlier in the session.")
+
+;;;###autoload
+(defun neft-install-binary ()
+  "Download and install a prebuilt neft executable for this platform.
+The executable is downloaded from `neft-download-base-url', verified
+against its published SHA-256 checksum, and extracted into
+`neft-binary-directory'."
+  (interactive)
+  (neft--platform-slug)
+  (let ((tmp (make-temp-file "neft-download" t))
+        (asset (neft--asset-basename)))
+    (unwind-protect
+        (let ((archive (expand-file-name (concat asset ".tar.gz") tmp))
+              (checksum-file (expand-file-name (concat asset ".tar.gz.sha256") tmp)))
+          (message "neft: downloading %s..." asset)
+          (neft--download-file (neft--asset-url) archive)
+          (neft--download-file (neft--asset-url ".sha256") checksum-file)
+          (neft--verify-checksum
+           archive
+           (neft--parse-sha256-file
+            (with-temp-buffer
+              (insert-file-contents checksum-file)
+              (buffer-string))))
+          (make-directory neft-binary-directory t)
+          (neft--extract-tarball archive neft-binary-directory)
+          (neft--clear-version-probe-cache)
+          (clrhash neft--binary-verified)
+          (message "neft: installed %s to %s" asset neft-binary-directory))
+      (delete-directory tmp t))))
+
+(defun neft--warn-incompatible-binary (resolved probe)
+  "Report why RESOLVED cannot be used as the neft executable.
+PROBE is the parsed `version --format=json' output from RESOLVED, or
+nil when the probe failed or RESOLVED itself is nil.  This only calls
+`message'; it never signals."
+  (message
+   "neft: %s  Run `M-x neft-install-binary' to fetch a compatible build."
+   (cond
+    ((null resolved)
+     "no neft executable found.")
+    ((null probe)
+     (format "found `%s' but it did not respond to `version --format=json'."
+             resolved))
+    (t
+     (format "found `%s' reporting protocol %s, but this package needs protocol %d."
+             resolved (or (alist-get 'protocol probe) "missing")
+             neft--protocol-version)))))
+
+(defun neft--ensure-binary ()
+  "Make sure a protocol-compatible neft executable is available.
+Resolve the configured program and probe its protocol version.
+Depending on `neft-auto-download-binary', download a matching build
+automatically, ask before downloading, or merely warn via
+`neft--warn-incompatible-binary'.  Compatible resolutions are memoized
+in `neft--binary-verified' for the rest of the session."
+  (let ((resolved (neft--resolve-program)))
+    (if (and resolved (gethash resolved neft--binary-verified))
+        t
+      (let ((probe (and resolved (neft--version-probe resolved))))
+        (if (neft--probe-compatible-p probe)
+            (progn (puthash resolved t neft--binary-verified) t)
+          (cond
+           ((eq neft-auto-download-binary 'never)
+            (neft--warn-incompatible-binary resolved probe)
+            nil)
+           ((or (eq neft-auto-download-binary 'always)
+                (y-or-n-p "Download a compatible neft executable now? "))
+            (neft-install-binary)
+            (let* ((resolved (neft--resolve-program))
+                   (probe (and resolved (neft--version-probe resolved))))
+              (if (neft--probe-compatible-p probe)
+                  (progn (puthash resolved t neft--binary-verified) t)
+                (neft--warn-incompatible-binary resolved probe)
+                nil)))
+           (t
+            (neft--warn-incompatible-binary resolved probe)
+            nil)))))))
 
 (defvar-local neft--query "")
 (defvar-local neft--process nil)
@@ -229,6 +510,7 @@ command can move point in front of it.")
 (defun neft-refresh ()
   "Run a neft search for the current query."
   (interactive)
+  (neft--ensure-binary)
   (neft--start-search))
 
 (defun neft-return-dwim ()
@@ -427,7 +709,7 @@ command can move point in front of it.")
           (make-process
            :name "neft"
            :buffer nil
-           :command (cons neft-program args)
+           :command (cons (or (neft--resolve-program) neft-program) args)
            :noquery t
            :coding 'utf-8
            :filter #'neft--process-filter
@@ -538,7 +820,7 @@ output and blocking to drain it first would be pointless."
            (format "neft executable protocol %s does not match neft.el protocol %d.
 %s"
                    (or protocol "missing") neft--protocol-version
-                   neft--rebuild-hint)))))))
+                   (neft--rebuild-hint))))))))
 
 (defun neft--parse-output (output)
   (if (fboundp 'json-parse-string)
@@ -720,7 +1002,7 @@ flag that an older, stale neft executable does not recognize yet."
              (string-trim event)
              details
              (if (neft--stale-binary-error-p details)
-                 (concat "\n" neft--rebuild-hint)
+                 (concat "\n" (neft--rebuild-hint))
                "")))))
 
 (provide 'neft)
