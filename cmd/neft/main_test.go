@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nekomimist/neft/internal/search"
+	"github.com/nekomimist/neft/internal/version"
 )
 
 func TestRunExitCodes(t *testing.T) {
@@ -97,6 +102,68 @@ func TestRunValidSearchWritesJSONToStdout(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"protocol":2`) {
 		t.Fatalf("stdout = %q, want protocol field", stdout.String())
+	}
+}
+
+func TestRunVersionTextFormat(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"version"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "neft ") {
+		t.Fatalf("stdout = %q, want it to contain %q", stdout.String(), "neft ")
+	}
+	wantProtocol := "protocol " + strconv.Itoa(search.ProtocolVersion)
+	if !strings.Contains(stdout.String(), wantProtocol) {
+		t.Fatalf("stdout = %q, want it to contain %q", stdout.String(), wantProtocol)
+	}
+}
+
+func TestRunVersionJSONFormat(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"version", "--format=json"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	var got struct {
+		Version  string `json:"version"`
+		Protocol int    `json:"protocol"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("decoding stdout %q: %v", stdout.String(), err)
+	}
+	if got.Protocol != search.ProtocolVersion {
+		t.Fatalf("protocol = %d, want %d", got.Protocol, search.ProtocolVersion)
+	}
+	if got.Version == "" {
+		t.Fatal("version = \"\", want non-empty")
+	}
+}
+
+func TestRunVersionUnsupportedFormat(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"version", "--format=xml"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "unsupported format") {
+		t.Fatalf("stderr = %q, want it to mention unsupported format", stderr.String())
+	}
+}
+
+func TestRunVersionRespectsInjectedVersion(t *testing.T) {
+	orig := version.Version
+	defer func() { version.Version = orig }()
+	version.Version = "v9.9.9"
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"version", "--format=json"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "v9.9.9") {
+		t.Fatalf("stdout = %q, want it to contain %q", stdout.String(), "v9.9.9")
 	}
 }
 

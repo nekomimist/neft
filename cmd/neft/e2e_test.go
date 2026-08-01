@@ -189,6 +189,30 @@ func TestE2ESearchHandlesMultibyteRuneOffsets(t *testing.T) {
 	}
 }
 
+func TestE2EVersionJSONMatchesProtocolConstant(t *testing.T) {
+	bin := e2eBinary(t)
+	cmd := exec.Command(bin, "version", "--format=json")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("neft binary exited with error: %v (stderr: %s)", err, stderr.String())
+	}
+	var got struct {
+		Version  string `json:"version"`
+		Protocol int    `json:"protocol"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("decoding stdout %q: %v", stdout.String(), err)
+	}
+	if got.Protocol != search.ProtocolVersion {
+		t.Fatalf("protocol = %d, want %d", got.Protocol, search.ProtocolVersion)
+	}
+	if got.Version == "" {
+		t.Fatal("version = \"\", want non-empty")
+	}
+}
+
 func TestE2EMaxFilesTruncatesEmptyQueryResults(t *testing.T) {
 	root := t.TempDir()
 	for i := range 5 {

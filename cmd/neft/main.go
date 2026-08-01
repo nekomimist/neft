@@ -8,9 +8,15 @@ import (
 	"os"
 
 	"github.com/nekomimist/neft/internal/search"
+	"github.com/nekomimist/neft/internal/version"
 )
 
-const usage = "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json"
+const usage = "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json\n       neft version [--format=text|json]"
+
+type versionOutput struct {
+	Version  string `json:"version"`
+	Protocol int    `json:"protocol"`
+}
 
 type repeatedFlags []string
 
@@ -32,11 +38,21 @@ func main() {
 // separated from main so tests can drive the real argv-to-exit-code and
 // argv-to-stdout contract without forking a subprocess.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 1 || args[0] != "search" {
+	if len(args) < 1 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := runSearch(args[1:], stdout, stderr); err != nil {
+	var err error
+	switch args[0] {
+	case "search":
+		err = runSearch(args[1:], stdout, stderr)
+	case "version":
+		err = runVersion(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -102,4 +118,30 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(result)
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) error {
+	var format string
+
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&format, "format", "text", "output format")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	switch format {
+	case "text":
+		fmt.Fprintf(stdout, "neft %s (protocol %d)\n", version.Version, search.ProtocolVersion)
+		return nil
+	case "json":
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(versionOutput{
+			Version:  version.Version,
+			Protocol: search.ProtocolVersion,
+		})
+	default:
+		return fmt.Errorf("unsupported format: %s", format)
+	}
 }
