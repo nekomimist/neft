@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-08-01
+
 - Initial neft package with Emacs search UI and Go-based org search executable.
 - Add migemo-backed space-separated AND search.
 - Add recursive multi-root `.org` discovery and JSON CLI output.
@@ -75,3 +77,15 @@
   truncation notice on Emacs builds without `json-parse-string`.
 - Keep the broad- and narrow-result snippet limits independent when
   `neft-snippets-when-many` is greater than `neft-snippets-when-few`.
+- Add a `neft version` subcommand, reporting the build version and JSON
+  protocol as text or, with `--format=json`, structured output.
+- Stamp the build version into the executable at build time via
+  `make build` ldflags.
+- Publish Linux amd64 and arm64 release binaries with SHA256 checksums
+  through a tag-triggered GitHub Actions workflow.
+- Automatically download, checksum-verify, and install a matching neft
+  executable when none is found or its protocol does not match, with
+  `M-x neft-install-binary` and `neft-auto-download-binary` to control
+  consent.
+- Add docstrings for all internal functions and variables, and add
+  `make lint` (byte-compile, checkdoc, and package-lint).

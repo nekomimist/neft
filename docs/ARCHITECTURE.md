@@ -120,6 +120,62 @@ are combined with AND.  A backslash escapes tag syntax for text searches, so
 `\:tag:` searches for literal `:tag:` and `\\:tag:` searches for literal
 `\:tag:`.
 
+## Version and Executable Contract
+
+Three separate version-ish values exist, and each governs a different thing:
+
+- `internal/version.Version`: the Go executable's build stamp, injected at
+  link time via `-ldflags -X .../internal/version.Version=...` (`git describe`
+  in `make build`, the pushed tag name in the release workflow).  It is purely
+  informational, surfaced by `neft version`; nothing compares it to anything
+  else.
+- `search.ProtocolVersion`: the JSON wire contract between the executable and
+  `neft.el`.  This is the value that actually gates compatibility.  See
+  "Search Contract" above for the existing rule that `search.ProtocolVersion`
+  and `neft--protocol-version` are bumped together whenever the schema or
+  field semantics change; that rule is not repeated here.
+- `neft.el`'s `;; Version:` header: the package version, read via `lm-header`
+  in `neft--package-version`.  It drives which release asset
+  `neft-install-binary` downloads (`neft-<tag>-linux-<arch>.tar.gz`, where
+  `<tag>` is `v` followed by this header), so it must be bumped, and a
+  matching `vX.Y.Z` tag pushed, on every release — including releases that
+  only touch Go code — or the download points at a release that was never
+  published.
+
+The runtime flow that ties the executable to a compatible build:
+
+1. `neft--resolve-program` picks a candidate executable: an absolute and
+   executable `neft-program`, otherwise `neft-program` resolved on `PATH`,
+   otherwise `neft/bin/neft` under `neft-binary-directory`.
+2. `neft--version-probe` runs `PROGRAM version --format=json` and parses the
+   result, memoized per program path for the session
+   (`neft--version-probe-cache`) so a missing or incompatible executable is
+   not reprobed on every call.
+3. `neft--probe-compatible-p` compares the probed `protocol` field against
+   `neft--protocol-version`.
+4. On a mismatch, `neft--ensure-binary` consults `neft-auto-download-binary`:
+   `always` downloads without asking, `ask` (the default) prompts with
+   `y-or-n-p`, and `never` only warns.  A download runs `neft-install-binary`,
+   which fetches the tarball and its `.sha256` file, verifies the checksum,
+   extracts the executable into `neft-binary-directory`, and re-probes to
+   confirm compatibility.
+
+This check is hooked into `neft-refresh` (called when the neft buffer opens
+or the user explicitly refreshes), not into `neft--start-search`, which runs
+debounced on every keystroke; probing and possibly prompting to download on
+every keystroke would be both wasteful and disruptive.
+
+The download itself (`neft--download-file`) uses `url-retrieve-synchronously`
+with an explicit HTTP status-line check, rather than `url-copy-file`, because
+`url-copy-file` would happily save a 404 error page as if it were the
+tarball; checking the status line lets a bad URL or missing release asset
+fail immediately instead of producing a checksum mismatch (or worse, a
+corrupt "executable") several steps later.  Every failure in the download and
+install path — unreachable URL, bad HTTP status, missing tar program,
+checksum mismatch, extraction failure, unsupported platform — signals
+`user-error`, so the user sees a plain echo-area message instead of a
+backtrace.
+
 ## Result Density
 
 Results are sorted by file modification time descending, with path order as the

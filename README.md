@@ -4,6 +4,26 @@ neft is a Deft-inspired Emacs package for searching text note trees, including
 Denote directories.  It uses a small external Go executable for fast recursive
 search and migemo expansion.
 
+## Inspiration
+
+neft owes its interaction model to
+[Deft](https://github.com/jrblevin/deft): the incremental-search-over-notes
+UX, with a live-updating result list driven by a query typed at the top of a
+dedicated buffer, is Deft's `*Deft*` buffer reworked as neft's `*neft*`
+buffer.
+
+neft owes its architecture to [Xeft](https://github.com/casouri/xeft):
+pairing an Emacs front end with an external native search engine, rather than
+implementing search in Elisp, is the same split Xeft uses (there, a Rust/Tantivy
+engine; here, a Go executable).
+
+What neft does differently: it is oriented around
+[Denote](https://protesilaos.com/emacs/denote) metadata and filename
+conventions, preferring `#+title:`/`#+filetags:` front matter (falling back to
+Denote's filename-derived title and tags), it adds a `:tag:` filter syntax
+mixable with free text, and it expands queries through migemo so romanized
+Japanese input can match Japanese text.
+
 ## Features
 
 - Dedicated `*neft*` buffer with a query row at the top.
@@ -24,25 +44,47 @@ search and migemo expansion.
 - Japanese migemo search handled by the external executable.
 - Real-time result updates and match highlighting.
 - Compact snippets when many files match, richer snippets when results narrow.
+- Automatic download of a prebuilt search executable on Linux amd64/arm64.
 
-## Setup
+## Installation
 
-Build the executable:
+neft needs both `neft.el` and its companion `neft` search executable.  There
+are two ways to get the executable.
+
+### Prebuilt binary (Linux x86_64 / arm64)
+
+Prebuilt executables are published for Linux amd64 and arm64 only; other
+platforms must build from source (see below).
+
+1. Add `neft.el` to your `load-path` and `(require 'neft)`.
+2. Run `M-x neft`.  If no compatible executable is found, neft prompts to
+   download one and, once you agree, installs it into
+   `neft-binary-directory` (`~/.emacs.d/neft/bin/` by default).
+
+You can also run `M-x neft-install-binary` directly to download or refresh
+the executable without waiting for a search.  The download requires an Emacs
+built with GnuTLS (for HTTPS) and a `tar` executable on `exec-path`.
+
+### Build from source
+
+Building from source is required on macOS, Windows, and CPU architectures
+other than amd64/arm64, and is the usual path for development:
 
 ```sh
 make build
 ```
 
-Rebuild it whenever you update the package: search responses carry a
-protocol version, and `neft.el` rejects output from an executable built
-for a different version instead of misreading it.
+Then point `neft-program` at the built executable:
 
-Configure Emacs:
+```elisp
+(setq neft-program "/path/to/neft/bin/neft")
+```
+
+### Configuring Emacs
 
 ```elisp
 (add-to-list 'load-path "/path/to/neft")
 (require 'neft)
-(setq neft-program "/path/to/neft/bin/neft")
 (setq neft-directories '("~/notes" "~/work/notes"))
 ;; Optional: also search plain text notes.
 (setq neft-file-extensions '("org" "txt"))
@@ -59,6 +101,16 @@ Run `M-x neft`.
 - `neft-case-sensitive`: match case sensitively by default.
 - `neft-use-org-title`: prefer `#+title:` metadata over filename-derived
   titles.
+- `neft-program`: path to the neft executable, or a name to resolve on
+  `PATH`.
+- `neft-binary-directory`: directory where a downloaded neft executable is
+  installed, defaulting to `~/.emacs.d/neft/bin/`.
+- `neft-auto-download-binary`: whether neft downloads a matching executable
+  automatically.  `ask` (the default) prompts before downloading, `always`
+  downloads without asking, and `never` only warns when no compatible
+  executable is available.
+- `neft-download-base-url`: base URL used to download prebuilt neft
+  executables; override to point at a mirror.
 - `neft-many-results-threshold`: switch point for compact snippets.
 - `neft-snippets-when-many`: snippets per file for broad matches.
 - `neft-snippets-when-few`: snippets per file for narrow matches.
@@ -88,6 +140,54 @@ tag filters can be mixed, so `needle :work:` matches notes tagged `work` that
 also contain `needle`.  To search for a literal tag-looking string in text,
 escape it with a backslash, for example `\:work:`; use `\\:work:` to search for
 a literal `\:work:`.
+
+`neft version` reports the executable's build version and JSON protocol:
+
+```sh
+$ neft version
+neft v0.1.0 (protocol 2)
+$ neft version --format=json
+{"version":"v0.1.0","protocol":2}
+```
+
+## Compatibility
+
+Every search response carries a `protocol` field.  `neft.el` compares it
+against its own expected protocol version and rejects a mismatched response
+instead of misreading it, since a JSON schema change between versions could
+otherwise be parsed incorrectly rather than failing loudly.
+
+When you use a prebuilt binary, this is resolved automatically: `neft.el`
+probes `neft version --format=json` and, on a mismatch, offers to download a
+compatible build (see `neft-auto-download-binary` above).  When you build
+from source, keep the two in sync by rerunning `make build` after updating
+`neft.el`.
+
+## Development
+
+```sh
+make build   # build the neft executable into bin/neft
+make test    # run Go and ERT tests
+make lint    # byte-compile, checkdoc, and package-lint neft.el
+```
+
+## Releasing
+
+The version-download URL is derived from `neft.el`'s own `;; Version:`
+header, not from the Go module.  Every release — including Go-only fixes —
+must bump that header and push a matching `vX.Y.Z` tag together; otherwise
+`neft-install-binary` will request a release that does not exist.
+
+1. Bump the `;; Version:` header in `neft.el`.
+2. Update `CHANGELOG.md`, moving `## Unreleased` entries under a new
+   `## X.Y.Z - YYYY-MM-DD` heading.
+3. Commit the changes.
+4. Tag and push: `git tag vX.Y.Z && git push --tags`.
+5. Verify the `release` GitHub Actions workflow published four assets on the
+   new release: `neft-vX.Y.Z-linux-amd64.tar.gz`,
+   `neft-vX.Y.Z-linux-amd64.tar.gz.sha256`,
+   `neft-vX.Y.Z-linux-arm64.tar.gz`, and
+   `neft-vX.Y.Z-linux-arm64.tar.gz.sha256`.
 
 ## License
 
