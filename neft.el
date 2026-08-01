@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 nekomimist
 ;; SPDX-License-Identifier: MIT
 
-;; Author: nekomimist
+;; Author: nekomimist <nekomist@gmail.com>
 ;; Version: 0.1.0
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: convenience, outlines, files
@@ -11,8 +11,27 @@
 
 ;;; Commentary:
 
-;; neft provides a Deft-inspired search buffer backed by an external Go
-;; executable.  It is designed for Denote-oriented text note trees.
+;; neft is a fast, Deft-inspired search buffer for browsing and grepping a
+;; tree of plain-text notes, with an emphasis on Denote-style file naming
+;; and metadata.  Searching itself is delegated to an external "neft" Go
+;; executable, which walks `neft-directories' and streams back JSON
+;; results; neft.el only renders that response and manages the query UI.
+;;
+;; The executable is obtained one of two ways: on Linux, `M-x
+;; neft-install-binary' downloads a prebuilt binary for your platform, or
+;; offers to do so automatically depending on `neft-auto-download-binary';
+;; on any platform, "make build" in the project checkout builds it from
+;; source and installs it as `neft-program'.
+;;
+;; Entry point: `M-x neft' opens the search buffer.  Type to search;
+;; results update after a short debounce.  RET opens the file at point,
+;; or reruns the search when point is in the query row.
+;;
+;; Key customization variables: `neft-directories' and
+;; `neft-file-extensions' choose what is searched; `neft-recursive' and
+;; `neft-case-sensitive' control how; `neft-max-files',
+;; `neft-snippets-when-many', and `neft-snippets-when-few' control how
+;; much of a large result set is shown.
 
 ;;; Code:
 
@@ -440,21 +459,62 @@ in `neft--binary-verified' for the rest of the session."
             (neft--warn-incompatible-binary resolved probe)
             nil)))))))
 
-(defvar-local neft--query "")
-(defvar-local neft--process nil)
-(defvar-local neft--timer nil)
-(defvar-local neft--generation 0)
-(defvar-local neft--results nil)
-(defvar-local neft--query-start nil)
-(defvar-local neft--query-end nil)
-(defvar-local neft--window-configuration nil)
-(defvar-local neft--window-frame nil)
-(defvar-local neft--echo-path nil)
+(defvar-local neft--query ""
+  "The current search query text.
+Kept in sync with the editable query row by `neft--after-change'.")
+
+(defvar-local neft--process nil
+  "The live search process for this buffer's current query, or nil.
+Started by `neft--start-search' and terminated by `neft--kill-process'.")
+
+(defvar-local neft--timer nil
+  "The pending debounce timer that will call `neft--start-search', or nil.
+Set by `neft--schedule-search' and cancelled there if a new edit
+arrives before it fires.")
+
+(defvar-local neft--generation 0
+  "Counter incremented each time a new search is started.
+`neft--process-sentinel' compares this against the value captured
+when its process was launched, so results from a search superseded
+by a later one are discarded instead of rendered.")
+
+(defvar-local neft--results nil
+  "The most recently parsed search response alist, or nil.
+Set by `neft--handle-output' and re-rendered by
+`neft-toggle-case-sensitivity' without starting a new search.")
+
+(defvar-local neft--query-start nil
+  "Marker at the start of the editable query text.
+Always positioned at `point-min'; the prompt label before it lives
+in `neft--prompt-overlay', not in the buffer text.")
+
+(defvar-local neft--query-end nil
+  "Marker at the end of the editable query text.
+Text at or after this marker is the read-only results area protected
+by `neft--protect-results'.  Updated by `neft--after-change' as the
+query is edited, and consulted by `neft--in-query-p' and
+`neft-kill-line'.")
+
+(defvar-local neft--window-configuration nil
+  "Window configuration saved when `neft' first displayed this buffer, or nil.
+Consumed and cleared by `neft--restore-window-configuration'.")
+
+(defvar-local neft--window-frame nil
+  "The frame `neft--window-configuration' was captured on, or nil.
+Checked by `neft--restore-window-configuration' so a configuration is
+not restored onto a frame that has since been deleted.")
+
+(defvar-local neft--echo-path nil
+  "The file path last shown in the echo area, or nil.
+Set by `neft--echo-path-at-point' to avoid calling `message' again
+for the same path on every command.")
+
 (defvar-local neft--prompt-overlay nil
-  "Zero-length overlay at `point-min' carrying the query label as its
-`before-string'.  The label is display-only and never part of the buffer
-text, so `point-min' always equals the start of the editable query and no
-command can move point in front of it.")
+  "Zero-length overlay at `point-min' carrying the query label.
+The label is held in the overlay's `before-string' and is
+display-only, never part of the buffer text, so `point-min' always
+equals the start of the editable query and no command can move point
+in front of it.")
 
 (defvar neft-mode-map
   (let ((map (make-sparse-keymap)))
@@ -483,6 +543,10 @@ command can move point in front of it.")
   (add-hook 'kill-buffer-hook #'neft--restore-window-configuration nil t))
 
 (defun neft--disable-completion-preview ()
+  "Disable `completion-preview-mode' in the current buffer when active.
+`neft-mode' derives from `fundamental-mode', which does not turn this
+off automatically, and the preview UI makes no sense over the query
+row."
   (when (and (fboundp 'completion-preview-mode)
              (bound-and-true-p completion-preview-mode))
     (completion-preview-mode -1)))
@@ -604,6 +668,10 @@ command can move point in front of it.")
     (goto-char position)))
 
 (defun neft--echo-path-at-point ()
+  "Show the file path at point in the echo area, once per path.
+Called from `post-command-hook'.  Does nothing when point is in the
+query row, `neft-show-file-path-in-echo-area' is nil, or point is
+already on the path last shown, tracked in `neft--echo-path'."
   (let ((path (and neft-show-file-path-in-echo-area
                    (not (neft--in-query-p))
                    (get-text-property (point) 'neft-path))))
@@ -614,17 +682,26 @@ command can move point in front of it.")
         (message "%s" path)))))
 
 (defun neft--in-query-p (&optional position)
+  "Return non-nil when POSITION is within the editable query row.
+POSITION defaults to point.  The query row is line 1, at or after
+`neft--query-start'."
   (let ((position (or position (point))))
     (and (markerp neft--query-start)
          (<= (marker-position neft--query-start) position)
          (= (line-number-at-pos position) 1))))
 
 (defun neft--next-file-heading-position (&optional position)
+  "Return the buffer position of the next file heading after POSITION.
+POSITION defaults to point.  Return nil when no file heading follows
+it.  See `neft--file-heading-positions'."
   (let ((origin (or position (point))))
     (cl-find-if (lambda (heading) (> heading origin))
                 (neft--file-heading-positions))))
 
 (defun neft--previous-file-heading-position (&optional position)
+  "Return the buffer position of the file heading before POSITION.
+POSITION defaults to point.  Return nil when no file heading precedes
+it.  See `neft--file-heading-positions'."
   (let ((origin (or position (point))))
     (cl-loop with previous = nil
              for heading in (neft--file-heading-positions)
@@ -634,6 +711,9 @@ command can move point in front of it.")
              finally return previous)))
 
 (defun neft--file-heading-positions ()
+  "Return the buffer positions where the `neft-file-heading' property begins.
+The positions are in ascending order and mark the start of each
+rendered file result, as set by `neft--insert-file'."
   (let ((positions nil)
         (position (point-min))
         in-heading)
@@ -649,6 +729,13 @@ command can move point in front of it.")
     (nreverse positions)))
 
 (defun neft--restore-window-configuration ()
+  "Restore the window layout saved in `neft--window-configuration', if any.
+Do nothing when `neft-restore-window-configuration' is nil, no
+configuration was saved, or the frame in `neft--window-frame' has
+since been deleted.  Clears both variables regardless, so this
+restores at most once.  Return non-nil when a configuration was
+actually restored.  Installed on `kill-buffer-hook' by `neft-mode'
+and also called directly by `neft-quit'."
   (when (and neft-restore-window-configuration
              neft--window-configuration)
     (let ((configuration neft--window-configuration)
@@ -660,6 +747,12 @@ command can move point in front of it.")
         t))))
 
 (defun neft--after-change (beg end _len)
+  "Keep the query row a single line and resync `neft--query' after an edit.
+BEG and END delimit the changed region and _LEN is unused, as
+required by `after-change-functions'.  Does nothing when the change
+falls outside the query row.  Otherwise replaces any newline typed or
+pasted into BEG..END with a space, updates `neft--query-end' and
+`neft--query' from the buffer, and calls `neft--schedule-search'."
   (when (and (markerp neft--query-start)
              (>= beg (marker-position neft--query-start))
              (= (line-number-at-pos beg) 1))
@@ -680,6 +773,9 @@ command can move point in front of it.")
     (neft--schedule-search)))
 
 (defun neft--schedule-search ()
+  "Schedule `neft--start-search' to run after `neft-debounce-seconds'.
+Cancels any previously scheduled run in `neft--timer' first, so rapid
+edits collapse into a single search once typing pauses."
   (when neft--timer
     (cancel-timer neft--timer))
   (setq neft--timer
@@ -691,6 +787,13 @@ command can move point in front of it.")
                      (current-buffer))))
 
 (defun neft--start-search ()
+  "Launch a neft search process for the current `neft--query'.
+Signal a `user-error' when `neft-directories' is unset.  Otherwise
+kill any previous search via `neft--kill-process', increment
+`neft--generation', and start a new process in `neft--process' with a
+paired stderr pipe process, recording the buffer, generation, and
+stderr process as process properties for `neft--process-sentinel' to
+read back."
   (unless neft-directories
     (user-error "Set `neft-directories' before using neft"))
   (cl-incf neft--generation)
@@ -721,6 +824,8 @@ command can move point in front of it.")
     (process-put neft--process 'neft-stderr stderr)))
 
 (defun neft--kill-process ()
+  "Terminate the search process in `neft--process' and its stderr pipe.
+Does nothing when `neft--process' is not live."
   (when (process-live-p neft--process)
     (let ((stderr (process-get neft--process 'neft-stderr)))
       (delete-process neft--process)
@@ -728,6 +833,10 @@ command can move point in front of it.")
         (delete-process stderr)))))
 
 (defun neft--process-filter (process string)
+  "Accumulate STRING from PROCESS into its `neft-output' property.
+Chunks are consed on in reverse order; `neft--process-output'
+reassembles them.  Used as the process filter for both the search
+process and its stderr pipe process."
   (process-put process 'neft-output
                (cons string (process-get process 'neft-output))))
 
@@ -743,6 +852,15 @@ without a deadline, draining it inside the process sentinel could
 block indefinitely.")
 
 (defun neft--process-sentinel (process event)
+  "Handle PROCESS termination and dispatch its output for rendering.
+EVENT is the process sentinel's status-change description string.
+Does nothing until PROCESS has exited or been signalled, its buffer
+is still live, and its recorded generation still matches
+`neft--generation' in that buffer, so results from a search
+superseded by a later one are discarded.  On a zero exit status,
+discards the stderr pipe and hands stdout to `neft--handle-output';
+otherwise drains stderr and renders both streams via
+`neft--render-error'."
   (when (memq (process-status process) '(exit signal))
     (let ((buffer (process-get process 'neft-buffer))
           (output (neft--process-output process))
@@ -770,6 +888,12 @@ output and blocking to drain it first would be pointless."
       (delete-process stderr))))
 
 (defun neft--stderr-output (process)
+  "Drain and return the stderr output collected for PROCESS.
+Waits up to `neft--stderr-drain-timeout' seconds for the stderr pipe
+process recorded in PROCESS's `neft-stderr' property to finish on its
+own, force-deletes it if it has not, and returns its accumulated
+output via `neft--process-output'.  Return the empty string when
+PROCESS has no recorded stderr process."
   (let ((stderr (process-get process 'neft-stderr)))
     (if (not stderr)
         ""
@@ -782,6 +906,11 @@ output and blocking to drain it first would be pointless."
       (neft--process-output stderr))))
 
 (defun neft--process-args (query)
+  "Return the command-line arguments for a neft search subprocess for QUERY.
+Encodes the current values of `neft-recursive', `neft-case-sensitive',
+`neft-use-org-title', `neft-many-results-threshold',
+`neft-snippets-when-many', `neft-snippets-when-few', `neft-max-files',
+`neft-file-extensions', and `neft-directories' as flags."
   (append
    (list "search"
          (format "--query=%s" query)
@@ -802,6 +931,14 @@ output and blocking to drain it first would be pointless."
               neft-directories)))
 
 (defun neft--handle-output (output)
+  "Parse OUTPUT as a search response and render it.
+OUTPUT is the neft executable's stdout for a successful run, as JSON
+text.  Renders a parse-failure message via `neft--render-message'
+when OUTPUT cannot be parsed by `neft--parse-output'.  Otherwise
+checks the response's `protocol' field against
+`neft--protocol-version'; on a match, stores the parsed result in
+`neft--results' and renders it with `neft--render-results', and on a
+mismatch renders a protocol-mismatch message instead."
   (let ((result (condition-case err
                     (neft--parse-output output)
                   (error
@@ -823,6 +960,11 @@ output and blocking to drain it first would be pointless."
                    (neft--rebuild-hint))))))))
 
 (defun neft--parse-output (output)
+  "Parse OUTPUT, a JSON string, into an alist.
+Prefers the native `json-parse-string' when available, falling back
+to `json-read-from-string' on older Emacs versions; both are
+configured to decode JSON objects as alists, arrays as lists, and
+\"false\"/\"null\" as nil."
   (if (fboundp 'json-parse-string)
       (json-parse-string output
                          :object-type 'alist
@@ -836,6 +978,13 @@ output and blocking to drain it first would be pointless."
       (json-read-from-string output))))
 
 (defun neft--render-empty ()
+  "Erase the buffer and redraw the empty query row.
+Recreates the prompt overlay via `neft--ensure-prompt-overlay',
+reinserts the current `neft--query' text, and resets
+`neft--query-start' and `neft--query-end' around it, leaving a blank
+line for results below.  Used both to initialize a new neft buffer
+and as the first step of `neft--render-results' and
+`neft--render-message'."
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t))
     (erase-buffer)
@@ -859,9 +1008,17 @@ same charpos, so the cursor lands after the label."
                (propertize (neft--query-label) 'face 'neft-query-face)))
 
 (defun neft--query-label ()
+  "Return the query prompt label text, reflecting `neft-case-sensitive'.
+Used as the `before-string' installed by `neft--ensure-prompt-overlay'."
   (format "Search[%s]: " (if neft-case-sensitive "S" "i")))
 
 (defun neft--render-results (result)
+  "Redraw the buffer to show RESULT, a parsed search response alist.
+Clears and rebuilds the buffer via `neft--render-empty', then inserts
+any warnings, a truncation notice, and each file's results, or \"No
+matches\" when RESULT has none.  Restores point either at its prior
+offset within the query row or, when it was previously on a result,
+back onto the same file and line via `neft--goto-result'."
   (let ((query neft--query)
         (files (alist-get 'files result))
         (warnings (alist-get 'warnings result))
@@ -889,6 +1046,11 @@ same charpos, so the cursor lands after the label."
         (neft--goto-result old-path old-line))))))
 
 (defun neft--goto-result (path line)
+  "Move point to the result matching PATH and LINE.
+Searches for text carrying `neft-path' equal to PATH and `neft-line'
+equal to LINE.  Falls back to `neft--query-end' when no such result
+is found in the current buffer, for example because the file no
+longer matches."
   (let ((position (point-min))
         (found nil))
     (while (and (not found) position)
@@ -899,6 +1061,13 @@ same charpos, so the cursor lands after the label."
     (goto-char (or found (marker-position neft--query-end)))))
 
 (defun neft--insert-file (file)
+  "Insert one search result for FILE at point.
+FILE is an alist with `path', `title', `tags', `modified',
+`match_count', and `snippets' keys from the parsed search response.
+Inserts a heading line tagged with the `neft-file-heading',
+`neft-path', and `neft-line' text properties for navigation, followed
+by each snippet via `neft--insert-snippet'.  A trailing blank line is
+added unless `neft-compact-result-spacing' is non-nil."
   (let ((path (alist-get 'path file))
         (title (alist-get 'title file))
         (tags (alist-get 'tags file))
@@ -925,6 +1094,9 @@ same charpos, so the cursor lands after the label."
       (insert "\n"))))
 
 (defun neft--insert-warnings (warnings)
+  "Insert each non-empty string in WARNINGS as a labeled warning line.
+WARNINGS is the parsed response's `warnings' list.  Adds a trailing
+blank line only when at least one warning was actually inserted."
   (let ((inserted nil))
     (dolist (warning warnings)
       (when (and (stringp warning) (not (string-empty-p warning)))
@@ -947,17 +1119,28 @@ files actually rendered, and TOTAL-FILES is the JSON `total_files' value."
             "\n\n")))
 
 (defun neft--insert-tags (tags)
+  "Insert each non-empty string in TAGS, space-prefixed in `neft-tag-face'.
+Called by `neft--insert-file' while building a file's heading line."
   (dolist (tag tags)
     (when (and (stringp tag) (not (string-empty-p tag)))
       (insert " " (propertize tag 'face 'neft-tag-face)))))
 
 (defun neft--format-modified-date (modified)
+  "Return MODIFIED, a timestamp string, formatted as \"YYYY-MM-DD\".
+Return nil when MODIFIED is empty, not a string, or cannot be parsed
+by `date-to-time'."
   (when (and (stringp modified) (not (string-empty-p modified)))
     (condition-case nil
         (format-time-string "%Y-%m-%d" (date-to-time modified))
       (error nil))))
 
 (defun neft--insert-snippet (path snippet)
+  "Insert one snippet line for PATH at point, highlighting its matches.
+SNIPPET is an alist with `line', `text', and `matches' keys, where
+each element of `matches' is an alist with `start' and `end'
+character offsets into `text'.  Applies `neft-match-face' to each
+match range and tags the whole line with `neft-path' and `neft-line'
+text properties for `neft-open-result' and `neft--goto-result'."
   (let* ((line (alist-get 'line snippet))
          (text (or (alist-get 'text snippet) ""))
          (matches (alist-get 'matches snippet))
@@ -976,18 +1159,26 @@ files actually rendered, and TOTAL-FILES is the JSON `total_files' value."
     (add-text-properties start (point) `(neft-path ,path neft-line ,line))))
 
 (defun neft--protect-results ()
+  "Make the results region, after the query row, read-only.
+Applies `read-only' with `front-sticky' from just past
+`neft--query-end' to the end of the buffer, so typing in the query
+row cannot spill into rendered results."
   (add-text-properties (1+ (marker-position neft--query-end)) (point-max)
                        '(read-only t
                          front-sticky (read-only))))
 
 (defun neft--render-message (text)
+  "Replace the results area with a single plain-text TEXT message.
+Rebuilds the empty buffer via `neft--render-empty', inserts TEXT, and
+reapplies `neft--protect-results'.  Used for parse errors, protocol
+mismatches, and search failures instead of a normal results render."
   (let ((inhibit-read-only t))
     (neft--render-empty)
     (insert text "\n")
     (neft--protect-results)))
 
 (defun neft--stale-binary-error-p (text)
-  "Return non-nil when TEXT looks like a Go `flag' package parse error.
+  "Return non-nil when TEXT matches a Go `flag' package parse error.
 This is the single most likely failure mode when neft.el passes a
 flag that an older, stale neft executable does not recognize yet."
   (let ((case-fold-search nil))
@@ -996,6 +1187,12 @@ flag that an older, stale neft executable does not recognize yet."
      text)))
 
 (defun neft--render-error (event output)
+  "Render a search failure combining EVENT and OUTPUT.
+EVENT is the process sentinel's status-change string and OUTPUT is
+the combined stderr and stdout text.  Renders via
+`neft--render-message', appending `neft--rebuild-hint' when OUTPUT
+matches a stale-binary flag-parsing error per
+`neft--stale-binary-error-p'."
   (let ((details (string-trim (or output ""))))
     (neft--render-message
      (format "Search failed: %s\n%s%s"
