@@ -19,3 +19,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends emacs-nox
       - run: make build
       - run: make test
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Emacs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends emacs-nox
+      - uses: actions/cache@v4
+        with:
+          path: ~/.emacs.d/elpa
+          key: ${{ runner.os }}-elpa-${{ hashFiles('.github/workflows/test.yml') }}
+      - run: make lint
