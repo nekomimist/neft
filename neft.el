@@ -298,21 +298,30 @@ incompatible executable is not reprobed on every call.  See
 PROBE is a parsed `version --format=json' result, or nil."
   (eql (alist-get 'protocol probe) neft--protocol-version))
 
+(defun neft--binary-directory-path ()
+  "Return `neft-binary-directory' as an absolute directory name."
+  (file-name-as-directory (expand-file-name neft-binary-directory)))
+
+(defun neft--downloaded-binary-path ()
+  "Return the absolute path of the downloaded neft executable."
+  (expand-file-name "neft" (neft--binary-directory-path)))
+
 (defun neft--resolve-program ()
   "Return the neft executable to run, or nil when none is available."
   (or (and (file-name-absolute-p neft-program)
            (file-executable-p neft-program)
            neft-program)
-      (executable-find neft-program)
-      (let ((downloaded (expand-file-name "neft" neft-binary-directory)))
-        (and (file-executable-p downloaded) downloaded))))
+      (let ((downloaded (neft--downloaded-binary-path)))
+        (and (file-executable-p downloaded) downloaded))
+      (executable-find neft-program)))
 
 (defun neft--using-downloaded-binary-p ()
   "Return non-nil when the resolved neft executable is a downloaded copy.
 \"Downloaded\" means the executable resolved by `neft--resolve-program'
 lives inside `neft-binary-directory'."
   (let ((resolved (neft--resolve-program)))
-    (and resolved (file-in-directory-p resolved neft-binary-directory))))
+    (and resolved
+         (file-in-directory-p resolved (neft--binary-directory-path)))))
 
 (defun neft--rebuild-hint ()
   "Return guidance shown when the neft executable appears to be stale."
@@ -368,14 +377,16 @@ extraction fails."
   (unless (executable-find "tar")
     (user-error "The `tar' program is required to extract %s but was not found"
                 archive))
-  (make-directory dest-dir t)
-  (with-temp-buffer
-    (let ((status (call-process "tar" nil t nil "-xzf" archive "-C" dest-dir "neft")))
-      (unless (eql status 0)
-        (user-error "Failed to extract %s:\n%s" archive (buffer-string))))
-    (let ((bin (expand-file-name "neft" dest-dir)))
-      (set-file-modes bin #o755)
-      bin)))
+  (let ((archive (expand-file-name archive))
+        (dest-dir (file-name-as-directory (expand-file-name dest-dir))))
+    (make-directory dest-dir t)
+    (with-temp-buffer
+      (let ((status (call-process "tar" nil t nil "-xzf" archive "-C" dest-dir "neft")))
+        (unless (eql status 0)
+          (user-error "Failed to extract %s:\n%s" archive (buffer-string))))
+      (let ((bin (expand-file-name "neft" dest-dir)))
+        (set-file-modes bin #o755)
+        bin))))
 
 (defvar neft--binary-verified (make-hash-table :test 'equal)
   "Set of neft executable paths already confirmed protocol-compatible.
@@ -391,7 +402,8 @@ against its published SHA-256 checksum, and extracted into
   (interactive)
   (neft--platform-slug)
   (let ((tmp (make-temp-file "neft-download" t))
-        (asset (neft--asset-basename)))
+        (asset (neft--asset-basename))
+        (dest-dir (neft--binary-directory-path)))
     (unwind-protect
         (let ((archive (expand-file-name (concat asset ".tar.gz") tmp))
               (checksum-file (expand-file-name (concat asset ".tar.gz.sha256") tmp)))
@@ -404,11 +416,13 @@ against its published SHA-256 checksum, and extracted into
             (with-temp-buffer
               (insert-file-contents checksum-file)
               (buffer-string))))
-          (make-directory neft-binary-directory t)
-          (neft--extract-tarball archive neft-binary-directory)
+          (make-directory dest-dir t)
+          (neft--extract-tarball archive dest-dir)
           (neft--clear-version-probe-cache)
           (clrhash neft--binary-verified)
-          (message "neft: installed %s to %s" asset neft-binary-directory))
+          (message
+           "neft: installed %s to %s; it now takes precedence over `neft' on PATH.  Remove older PATH copies if you no longer need them."
+           asset dest-dir))
       (delete-directory tmp t))))
 
 (defun neft--warn-incompatible-binary (resolved probe)

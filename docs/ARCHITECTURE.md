@@ -145,8 +145,12 @@ Three separate version-ish values exist, and each governs a different thing:
 The runtime flow that ties the executable to a compatible build:
 
 1. `neft--resolve-program` picks a candidate executable: an absolute and
-   executable `neft-program`, otherwise `neft-program` resolved on `PATH`,
-   otherwise `neft/bin/neft` under `neft-binary-directory`.
+   executable `neft-program`, otherwise `neft/bin/neft` under
+   `neft-binary-directory`, otherwise `neft-program` resolved on `PATH`.
+   The downloaded path is expanded before it is passed to external programs,
+   so user settings such as `~/...` work reliably.  This makes a freshly
+   downloaded compatible executable win over an older `neft` on `PATH` while
+   preserving an explicit absolute `neft-program` override.
 2. `neft--version-probe` runs `PROGRAM version --format=json` and parses the
    result, memoized per program path for the session
    (`neft--version-probe-cache`) so a missing or incompatible executable is

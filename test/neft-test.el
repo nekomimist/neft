@@ -1216,6 +1216,21 @@ runtime.  Skips (does not fail) when `bin/neft' has not been built."
             (should (file-executable-p result))))
       (delete-directory src-dir t))))
 
+(ert-deftest neft-extract-tarball-expands-destination-directory ()
+  (let ((neft-binary-directory "~/neft-test/bin/")
+        (arguments nil))
+    (cl-letf (((symbol-function 'make-directory) (lambda (&rest _args) nil))
+              ((symbol-function 'set-file-modes) (lambda (&rest _args) nil))
+              ((symbol-function 'call-process)
+               (lambda (&rest args)
+                 (setq arguments args)
+                 0)))
+      (neft--extract-tarball "~/neft-test.tar.gz" neft-binary-directory)
+      (should (file-name-absolute-p (nth 7 arguments)))
+      (should-not (string-prefix-p "~/" (nth 7 arguments)))
+      (should (file-name-absolute-p (nth 5 arguments)))
+      (should-not (string-prefix-p "~/" (nth 5 arguments))))))
+
 (defun neft-test--make-fixture-tarball (fixture-dir)
   "Build a `neft.tar.gz' fixture archive under FIXTURE-DIR.
 Return the archive's path."
@@ -1289,17 +1304,23 @@ Return the archive's path."
             (should (equal (neft--resolve-program) explicit))))
       (delete-directory dir t))))
 
-(ert-deftest neft-resolve-program-falls-back-to-downloaded-copy ()
+(ert-deftest neft-resolve-program-prefers-downloaded-copy-over-path ()
   (let* ((dir (make-temp-file "neft-resolve" t))
          (downloaded-dir (expand-file-name "bin" dir))
-         (downloaded (expand-file-name "neft" downloaded-dir)))
+         (downloaded (expand-file-name "neft" downloaded-dir))
+         (old-dir (expand-file-name "old-bin" dir))
+         (old (expand-file-name "neft" old-dir)))
     (unwind-protect
         (progn
           (make-directory downloaded-dir t)
+          (make-directory old-dir t)
           (with-temp-file downloaded (insert "#!/bin/sh\n"))
           (set-file-modes downloaded #o755)
-          (let ((neft-program "neft-does-not-exist-on-path-xyz")
-                (neft-binary-directory downloaded-dir))
+          (with-temp-file old (insert "#!/bin/sh\n"))
+          (set-file-modes old #o755)
+          (let ((neft-program "neft")
+                (neft-binary-directory downloaded-dir)
+                (exec-path (cons old-dir exec-path)))
             (should (equal (neft--resolve-program) downloaded))))
       (delete-directory dir t))))
 

@@ -64,6 +64,9 @@ platforms must build from source (see below).
 You can also run `M-x neft-install-binary` directly to download or refresh
 the executable without waiting for a search.  The download requires an Emacs
 built with GnuTLS (for HTTPS) and a `tar` executable on `exec-path`.
+After installation, the downloaded executable is preferred over a `neft`
+found on `PATH`; remove older `PATH` copies if you no longer need them.  An
+absolute `neft-program` remains an explicit override.
 
 ### Build from source
 
@@ -101,8 +104,9 @@ Run `M-x neft`.
 - `neft-case-sensitive`: match case sensitively by default.
 - `neft-use-org-title`: prefer `#+title:` metadata over filename-derived
   titles.
-- `neft-program`: path to the neft executable, or a name to resolve on
-  `PATH`.
+- `neft-program`: an absolute path explicitly selects that executable.
+  Otherwise, neft prefers its downloaded executable before resolving this
+  name on `PATH`.
 - `neft-binary-directory`: directory where a downloaded neft executable is
   installed, defaulting to `~/.emacs.d/neft/bin/`.
 - `neft-auto-download-binary`: whether neft downloads a matching executable
