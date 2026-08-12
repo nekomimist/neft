@@ -4,6 +4,18 @@ neft is a Deft-inspired Emacs package for searching text note trees, including
 Denote directories.  It uses a small external Go executable for fast recursive
 search and migemo expansion.
 
+## Demo
+
+![neft searching a tree of notes](docs/images/neft-demo.gif)
+
+Typing narrows the list live (`note` → `note search` → `note search index`),
+`:emacs:` filters by tag, `search :emacs:` mixes text with a tag filter, and
+`kensaku` — plain romaji — matches the Japanese 検索 through migemo.  A still
+frame is at [`docs/images/neft-demo.png`](docs/images/neft-demo.png).
+
+The notes in the recording are fictional; `demo/gen-demo-notes.sh` generates
+them and `demo/record-demo.sh` re-records the GIF.
+
 ## Inspiration
 
 neft owes its interaction model to
