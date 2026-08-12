@@ -1,3 +1,11 @@
 bin/
 *.elc
 .claude/settings.local.json
+
+# Demo notes and recording artifacts: the scripts are tracked, the generated
+# notes, casts and tool builds are not.  (`demo/*` rather than `demo/`, so the
+# negations below can still take effect.)
+demo/*
+!demo/README.md
+!demo/gen-demo-notes.sh
+!demo/record-demo.sh
