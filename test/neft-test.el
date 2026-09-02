@@ -476,14 +476,31 @@
         (should (assq 'truncated result))
         (should-not (alist-get 'truncated result))))))
 
+(defmacro neft-test--with-pinned-binary-directory (&rest body)
+  "Evaluate BODY with `neft-binary-directory' pinned to a fresh empty directory.
+Any assertion about `neft--rebuild-hint' depends on
+`neft--using-downloaded-binary-p', which asks whether the resolved
+executable lives under `neft-binary-directory'.  Left at its default
+that reads whatever the developer running the tests happens to have
+installed in `~/.emacs.d/neft/bin/\=', so the same test passes on a clean
+machine and fails on a working one.  Pinning the customization
+variable -- not the path `neft--binary-directory-path\=' derives from it
+-- makes the answer deterministic.  The directory is removed afterwards."
+  (declare (indent 0) (debug t))
+  `(let ((neft-binary-directory (make-temp-file "neft-binary-dir" t)))
+     (unwind-protect
+         (progn ,@body)
+       (delete-directory neft-binary-directory t))))
+
 (ert-deftest neft-handle-output-rejects-protocol-mismatch ()
-  (with-temp-buffer
-    (neft-mode)
-    (setq neft--query "")
-    (neft--handle-output "{\"protocol\":999,\"query\":\"\",\"files\":[]}")
-    (should (string-match-p "protocol 999" (buffer-string)))
-    (should (string-match-p "make build" (buffer-string)))
-    (should-not neft--results)))
+  (neft-test--with-pinned-binary-directory
+    (with-temp-buffer
+      (neft-mode)
+      (setq neft--query "")
+      (neft--handle-output "{\"protocol\":999,\"query\":\"\",\"files\":[]}")
+      (should (string-match-p "protocol 999" (buffer-string)))
+      (should (string-match-p "make build" (buffer-string)))
+      (should-not neft--results))))
 
 (ert-deftest neft-handle-output-rejects-missing-protocol ()
   (with-temp-buffer
@@ -493,28 +510,42 @@
     (should (string-match-p "protocol missing" (buffer-string)))
     (should-not neft--results)))
 
-(defun neft-test--run-search-with-program (script-body)
-  "Run a neft search against a shell script with SCRIPT-BODY, return buffer text."
-  (let ((script (make-temp-file "neft-program" nil ".sh"
-                                (concat "#!/bin/sh\n" script-body))))
-    (set-file-modes script #o755)
-    (unwind-protect
-        (with-temp-buffer
-          (neft-mode)
-          (setq neft--query "")
-          (neft--render-empty)
-          (let ((neft-directories '("/tmp"))
-                (neft-program script))
-            (neft--start-search))
-          (let ((deadline (+ (float-time) 5)))
-            (while (and (< (float-time) deadline)
-                        (process-live-p neft--process))
-              (accept-process-output neft--process 0.05))
-            (while (and (< (float-time) deadline)
-                        (equal (buffer-string) "\n\n"))
-              (accept-process-output nil 0.05)))
-          (buffer-string))
-      (delete-file script))))
+(defun neft-test--run-search-with-program (script-body &optional downloaded)
+  "Run a neft search against a shell script with SCRIPT-BODY, return buffer text.
+With DOWNLOADED non-nil the script is installed as the `neft'
+executable inside the pinned `neft-binary-directory', which is how
+`neft--using-downloaded-binary-p' recognizes a downloaded build; the
+default puts it in an unrelated temporary file, standing in for one
+built from source.
+
+`neft-directories' and `neft-program' stay bound for the whole wait,
+not just around `neft--start-search'.  The search process outlives that
+call, and `neft--process-sentinel' reads both back when it renders a
+failure."
+  (neft-test--with-pinned-binary-directory
+    (let ((script (if downloaded
+                      (expand-file-name "neft" (neft--binary-directory-path))
+                    (make-temp-file "neft-program" nil ".sh"))))
+      (with-temp-file script (insert "#!/bin/sh\n" script-body))
+      (set-file-modes script #o755)
+      (unwind-protect
+          (with-temp-buffer
+            (neft-mode)
+            (setq neft--query "")
+            (neft--render-empty)
+            (let ((neft-directories '("/tmp"))
+                  (neft-program script))
+              (neft--start-search)
+              (let ((deadline (+ (float-time) 5)))
+                (while (and (< (float-time) deadline)
+                            (process-live-p neft--process))
+                  (accept-process-output neft--process 0.05))
+                (while (and (< (float-time) deadline)
+                            (equal (buffer-string) "\n\n"))
+                  (accept-process-output nil 0.05)))
+              (buffer-string)))
+        (unless downloaded
+          (delete-file script))))))
 
 (ert-deftest neft-search-failure-shows-stderr-output ()
   (let ((text (neft-test--run-search-with-program
@@ -563,6 +594,20 @@ grandchild's 5-second sleep finishes."
     (should (string-match-p "Search failed" text))
     (should (string-match-p "flag needs an argument: -root" text))
     (should (string-match-p "make build" text))))
+
+(ert-deftest neft-search-failure-suggests-install-for-downloaded-binary ()
+  "A stale downloaded executable must be pointed at `neft-install-binary\='.
+`neft-rebuild-hint-distinguishes-downloaded-binary' already covers the
+two `neft--rebuild-hint' branches on their own; this covers the other
+half of the same decision, that a real search failure carries the
+downloaded wording all the way into the rendered message."
+  (let ((text (neft-test--run-search-with-program
+               (concat "echo 'flag provided but not defined: "
+                       "-snippets-when-few' >&2\nexit 2\n")
+               'downloaded)))
+    (should (string-match-p "Search failed" text))
+    (should (string-match-p "M-x neft-install-binary" text))
+    (should-not (string-match-p "make build" text))))
 
 (ert-deftest neft-search-failure-does-not-suggest-rebuild-for-unrelated-error ()
   (let ((text (neft-test--run-search-with-program
