@@ -1454,6 +1454,69 @@ survive a render that redraws the results below it."
       (cancel-timer neft--timer)
       (setq neft--timer nil))))
 
+(defvar neft-test--composing nil
+  "Stand-in for an input method's \"composition in progress\" flag.
+Listed in `neft-input-method-composition-variables' by the tests below
+so they do not depend on quail, SKK, or mozc being installed.")
+
+(ert-deftest neft-input-method-composing-p-reads-listed-variables ()
+  (let ((neft-input-method-composition-variables '(neft-test--composing))
+        (neft-input-method-composing-functions nil))
+    (let ((neft-test--composing nil))
+      (should-not (neft--input-method-composing-p)))
+    (let ((neft-test--composing t))
+      (should (neft--input-method-composing-p)))))
+
+(ert-deftest neft-input-method-composing-p-ignores-unbound-variables ()
+  (let ((neft-input-method-composition-variables
+         '(neft-test--never-bound-input-method-flag))
+        (neft-input-method-composing-functions nil))
+    (should-not (boundp 'neft-test--never-bound-input-method-flag))
+    (should-not (neft--input-method-composing-p))))
+
+(ert-deftest neft-input-method-composing-p-calls-listed-functions ()
+  (let ((neft-input-method-composition-variables nil))
+    (let ((neft-input-method-composing-functions (list #'ignore)))
+      (should-not (neft--input-method-composing-p)))
+    (let ((neft-input-method-composing-functions
+           (list #'ignore (lambda () t))))
+      (should (neft--input-method-composing-p)))))
+
+(ert-deftest neft-schedule-search-defers-until-composition-ends ()
+  "The debounce timer must re-arm, not search, while composing.
+The search is deferred rather than dropped, so it runs on the first
+tick after the input method commits its text."
+  (with-temp-buffer
+    (neft-mode)
+    (let ((neft-input-method-composition-variables '(neft-test--composing))
+          (neft-input-method-composing-functions nil)
+          (neft-test--composing t)
+          (armed 0)
+          (searches 0)
+          (fire nil))
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_secs _repeat function &rest args)
+                   (cl-incf armed)
+                   (setq fire (lambda () (apply function args)))
+                   'neft-test-timer))
+                ((symbol-function 'cancel-timer) #'ignore)
+                ((symbol-function 'neft--start-search)
+                 (lambda () (cl-incf searches))))
+        (neft--schedule-search)
+        (should (= armed 1))
+        (should (= searches 0))
+        (funcall fire)
+        (should (= searches 0))
+        (should (= armed 2))
+        (funcall fire)
+        (should (= searches 0))
+        (should (= armed 3))
+        (setq neft-test--composing nil)
+        (funcall fire)
+        (should (= searches 1))
+        (should (= armed 3)))
+      (setq neft--timer nil))))
+
 (provide 'neft-test)
 
 ;;; neft-test.el ends here

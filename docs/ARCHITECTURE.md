@@ -57,6 +57,16 @@ inside `save-excursion` at `point-max`, and point is repositioned afterwards
 only when it was *not* in the query row (back onto the same result via
 `neft--goto-result`, or to `neft--query-end`).
 
+The second half of the same problem is timing.  `neft--schedule-search`
+re-arms its debounce timer instead of searching whenever
+`neft--input-method-composing-p` reports a composition in progress, so neither
+a search nor the render that follows it lands while an input method owns part
+of the row.  The search is deferred, not dropped; it runs on the first tick
+after the composition is committed.  Detection is a list of variable names
+(`neft-input-method-composition-variables`, read only when bound) plus a list
+of predicates (`neft-input-method-composing-functions`), which keeps neft free
+of any dependency on -- and any special case for -- a particular input method.
+
 By default, `M-x neft` treats the search buffer as a temporary full-window
 session.  It saves the current window configuration before displaying `*neft*`,
 deletes other windows, and restores the saved configuration once when neft is

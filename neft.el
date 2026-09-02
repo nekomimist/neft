@@ -107,6 +107,42 @@ Override this to point at a mirror."
   :type 'number
   :group 'neft)
 
+(defcustom neft-input-method-composition-variables
+  '(quail-translating
+    quail-converting
+    skk-henkan-mode
+    mozc-preedit-in-session-flag)
+  "Variables that are non-nil while an input method is composing.
+Each element is a symbol naming a variable an input method sets while
+it still holds un-committed input in the buffer.  A variable that is
+not bound is simply ignored, so listing one here never requires the
+matching package to be installed.
+
+`neft--schedule-search' consults these through
+`neft--input-method-composing-p' and postpones the debounced search
+while any of them is non-nil: half-composed text is noise to search
+for, and the render that follows a search would otherwise run while
+the input method still owns part of the query row.
+
+The defaults cover Quail-based methods (`quail-translating' and
+`quail-converting', which back every input method built on Quail,
+including the Japanese ones), SKK (`skk-henkan-mode'), and mozc
+\(`mozc-preedit-in-session-flag').  Use
+`neft-input-method-composing-functions' for anything not expressible
+as a single variable."
+  :type '(repeat symbol)
+  :group 'neft)
+
+(defcustom neft-input-method-composing-functions nil
+  "Extra predicates reporting that an input method is composing.
+Each element is a function of no arguments returning non-nil while an
+input method holds un-committed input.  This is the escape hatch for
+input methods whose state is not readable from a single variable; see
+`neft-input-method-composition-variables' for the common case and for
+why neft waits at all."
+  :type '(repeat function)
+  :group 'neft)
+
 (defcustom neft-many-results-threshold 50
   "File-count threshold where neft switches to compact snippets.
 
@@ -793,10 +829,34 @@ pasted into BEG..END with a space, updates `neft--query-end' and
            (marker-position neft--query-end)))
     (neft--schedule-search)))
 
+(defun neft--input-method-composing-p ()
+  "Return non-nil when an input method is holding un-committed input.
+Non-nil means some input method still owns part of the query row: SKK
+mid-henkan, a Quail method mid-translation, mozc mid-preedit.  The
+answer is assembled from `neft-input-method-composition-variables',
+whose entries are read only when actually bound, and from
+`neft-input-method-composing-functions'.  Nothing here requires any
+input-method package to be loaded."
+  (or (cl-some (lambda (symbol)
+                 (and (boundp symbol) (symbol-value symbol)))
+               neft-input-method-composition-variables)
+      (cl-some #'funcall neft-input-method-composing-functions)
+      nil))
+
 (defun neft--schedule-search ()
   "Schedule `neft--start-search' to run after `neft-debounce-seconds'.
 Cancels any previously scheduled run in `neft--timer' first, so rapid
-edits collapse into a single search once typing pauses."
+edits collapse into a single search once typing pauses.
+
+When the timer fires while `neft--input-method-composing-p' reports an
+input method mid-composition, the search is rescheduled rather than
+run: the query row then holds half-composed text that is pointless to
+search for, and the render that follows a search is better kept away
+from a buffer the input method is still editing.  The search is
+deferred, never dropped, so it happens on the first tick after the
+composition is committed.  `neft-refresh' bypasses this entirely by
+calling `neft--start-search' itself; an explicit refresh is always
+honored."
   (when neft--timer
     (cancel-timer neft--timer))
   (setq neft--timer
@@ -804,7 +864,10 @@ edits collapse into a single search once typing pauses."
                      (lambda (buffer)
                        (when (buffer-live-p buffer)
                          (with-current-buffer buffer
-                           (neft--start-search))))
+                           (setq neft--timer nil)
+                           (if (neft--input-method-composing-p)
+                               (neft--schedule-search)
+                             (neft--start-search)))))
                      (current-buffer))))
 
 (defun neft--start-search ()

@@ -140,14 +140,42 @@ Run `M-x neft`.
 - `neft-show-file-path-in-echo-area`: show the file path in the echo area when
   point moves over a result.
 - `neft-compact-result-spacing`: omit blank lines between file results.
+- `neft-input-method-composition-variables`: variables that mark an input
+  method as mid-composition; see "Input methods" below.
+- `neft-input-method-composing-functions`: extra predicates for the same
+  purpose.
 
 ## Input methods
 
 The query row is ordinary buffer text on line 1, so `C-\` and any input
 method work there: SKK, mozc, and every Quail-based method, Japanese or not.
-A search re-render never rebuilds the query row: it replaces only the results
-below it, leaving the row's text, markers, overlays, and point exactly as the
-input method left them.
+Two things make that reliable:
+
+- A search re-render never rebuilds the query row.  It replaces only the
+  results below it, leaving the row's text, markers, overlays, and point
+  exactly as the input method left them.
+- While an input method still holds un-committed input, the debounced search
+  is postponed rather than run on half-composed text.  It is deferred, never
+  dropped: the search happens on the first debounce tick after the text is
+  committed.
+
+Composition is detected without loading, or even requiring, any input-method
+package:
+
+- `neft-input-method-composition-variables` is a list of variable names that
+  are non-nil during composition.  It defaults to `quail-translating`,
+  `quail-converting`, `skk-henkan-mode`, and `mozc-preedit-in-session-flag`,
+  which cover Quail, SKK, and mozc.  Unbound variables are ignored.
+- `neft-input-method-composing-functions` is a list of predicates taking no
+  arguments, for input methods whose state is not a single variable:
+
+  ```elisp
+  (add-to-list 'neft-input-method-composing-functions
+               (lambda () (bound-and-true-p my-im-preedit-active)))
+  ```
+
+If an input method you use is not covered, adding its flag to either list is
+all that is needed; nothing else in neft has to change.
 
 ## CLI
 
