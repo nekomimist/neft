@@ -500,14 +500,21 @@ Set by `neft--handle-output' and re-rendered by
 (defvar-local neft--query-start nil
   "Marker at the start of the editable query text.
 Always positioned at `point-min'; the prompt label before it lives
-in `neft--prompt-overlay', not in the buffer text.")
+in `neft--prompt-overlay', not in the buffer text.  Set once, when
+`neft--render-empty' first builds the query row, and then left alone:
+re-rendering results never rebuilds the row, so this marker -- and any
+marker, overlay, or text property an input method left on the row --
+survives every render.  See `neft--query-row-live-p'.")
 
 (defvar-local neft--query-end nil
   "Marker at the end of the editable query text.
 Text at or after this marker is the read-only results area protected
 by `neft--protect-results'.  Updated by `neft--after-change' as the
 query is edited, and consulted by `neft--in-query-p' and
-`neft-kill-line'.")
+`neft-kill-line'.  It also marks where `neft--render-empty' starts
+clearing on a re-render: everything from here to `point-max' is the
+disposable results area, everything before it is the query row and is
+never rebuilt.")
 
 (defvar-local neft--window-configuration nil
   "Window configuration saved when `neft' first displayed this buffer, or nil.
@@ -991,22 +998,66 @@ configured to decode JSON objects as alists, arrays as lists, and
           (json-false nil))
       (json-read-from-string output))))
 
+(defun neft--query-row-live-p ()
+  "Return non-nil when this buffer already has a usable query row.
+That means both `neft--query-start' and `neft--query-end' are markers
+into the current buffer, the start marker sits on line 1, and the two
+delimit a range that is still inside the buffer.  `neft--render-empty'
+uses this to decide whether it must build the query row from scratch
+or must leave the existing one strictly alone."
+  (and (markerp neft--query-start)
+       (markerp neft--query-end)
+       (eq (marker-buffer neft--query-start) (current-buffer))
+       (eq (marker-buffer neft--query-end) (current-buffer))
+       (= (line-number-at-pos (marker-position neft--query-start)) 1)
+       (<= (marker-position neft--query-start)
+           (marker-position neft--query-end))
+       (<= (marker-position neft--query-end) (point-max))))
+
 (defun neft--render-empty ()
-  "Erase the buffer and redraw the empty query row.
-Recreates the prompt overlay via `neft--ensure-prompt-overlay',
-reinserts the current `neft--query' text, and resets
-`neft--query-start' and `neft--query-end' around it, leaving a blank
-line for results below.  Used both to initialize a new neft buffer
-and as the first step of `neft--render-results' and
-`neft--render-message'."
+  "Clear the results area, building the query row first if there is none.
+Used both to initialize a new neft buffer and as the first step of
+`neft--render-results' and `neft--render-message'.
+
+When `neft--query-row-live-p' is nil there is nothing worth keeping, so
+the buffer is erased and the row is built: `neft--query-start' at
+`point-min', the current `neft--query' text, `neft--query-end' after
+it, and a blank line for results below.
+
+When the row is already live it is left completely untouched -- text,
+markers, overlays, text properties and all -- and only the region from
+`neft--query-end' to `point-max' is replaced by the blank separator
+line.  This is what makes input methods usable in the query row.  SKK
+henkan markers, a `quail-overlay' mid-translation, and every other
+kind of un-committed input live on line 1, and a render firing every
+`neft-debounce-seconds' that erased and reinserted that line would
+destroy them silently: the erase runs with `inhibit-modification-hooks'
+bound, so the input method would never even hear that its text is
+gone.  For the same reason the clearing runs inside `save-excursion',
+because point may be sitting inside a composition.  Callers must
+therefore place point themselves instead of assuming this leaves it at
+`point-max'.
+
+`neft--query-end' is restored explicitly afterwards because
+`neft-clear-query' gives it insertion type t, which would otherwise
+drag it along with the separator inserted at its position.  The prompt
+overlay is refreshed through `neft--ensure-prompt-overlay' on both
+paths, so a case-sensitivity toggle is picked up by a plain re-render."
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t))
-    (erase-buffer)
-    (neft--ensure-prompt-overlay)
-    (setq neft--query-start (point-min-marker))
-    (insert neft--query)
-    (setq neft--query-end (copy-marker (point)))
-    (insert "\n\n")))
+    (if (neft--query-row-live-p)
+        (save-excursion
+          (let ((end (marker-position neft--query-end)))
+            (delete-region end (point-max))
+            (goto-char (point-max))
+            (insert "\n\n")
+            (set-marker neft--query-end end)))
+      (erase-buffer)
+      (setq neft--query-start (point-min-marker))
+      (insert neft--query)
+      (setq neft--query-end (copy-marker (point)))
+      (insert "\n\n"))
+    (neft--ensure-prompt-overlay)))
 
 (defun neft--ensure-prompt-overlay ()
   "Create or reposition the query prompt overlay at `point-min'.
@@ -1027,37 +1078,51 @@ Used as the `before-string' installed by `neft--ensure-prompt-overlay'."
   (format "Search[%s]: " (if neft-case-sensitive "S" "i")))
 
 (defun neft--render-results (result)
-  "Redraw the buffer to show RESULT, a parsed search response alist.
-Clears and rebuilds the buffer via `neft--render-empty', then inserts
-any warnings, a truncation notice, and each file's results, or \"No
-matches\" when RESULT has none.  Restores point either at its prior
-offset within the query row or, when it was previously on a result,
-back onto the same file and line via `neft--goto-result'."
+  "Redraw the results area to show RESULT, a parsed search response alist.
+Clears the results area via `neft--render-empty' -- which leaves the
+query row itself untouched whenever there already is one -- then
+inserts any warnings, a truncation notice, and each file's results, or
+\"No matches\" when RESULT has none.  Every insertion is done inside
+`save-excursion' at `point-max', so drawing results never moves point
+on its own.
+
+Point is then placed by exactly one of three rules, chosen from where
+it was before the render:
+
+- in the query row: left strictly alone.  The row was not rebuilt, so
+  there is no offset to restore, and moving point would break an input
+  method's in-progress composition.
+- on a result: moved back onto the same file and line via
+  `neft--goto-result'.
+- anywhere else: moved to `neft--query-end'.  `neft--goto-result' is
+  deliberately not used here, because comparing against a nil
+  `neft-path' would match unpropertized text and land on position 1."
   (let ((query neft--query)
         (files (alist-get 'files result))
         (warnings (alist-get 'warnings result))
         (total-files (alist-get 'total_files result))
         (truncated (alist-get 'truncated result))
-        (query-offset (and (neft--in-query-p)
-                           (- (point) (marker-position neft--query-start)))))
+        (in-query (neft--in-query-p)))
     (let ((inhibit-read-only t)
           (old-path (get-text-property (point) 'neft-path))
           (old-line (get-text-property (point) 'neft-line)))
       (neft--render-empty)
-      (neft--insert-warnings warnings)
-      (neft--insert-truncation-notice truncated (length files) total-files)
-      (if files
-          (dolist (file files)
-            (neft--insert-file file))
-        (insert "No matches\n"))
+      (save-excursion
+        (goto-char (point-max))
+        (neft--insert-warnings warnings)
+        (neft--insert-truncation-notice truncated (length files) total-files)
+        (if files
+            (dolist (file files)
+              (neft--insert-file file))
+          (insert "No matches\n")))
       (setq neft--query query)
       (neft--protect-results)
       (cond
-       (query-offset
-        (goto-char (min (+ (marker-position neft--query-start) query-offset)
-                        (marker-position neft--query-end))))
+       (in-query nil)
        ((and old-path old-line)
-        (neft--goto-result old-path old-line))))))
+        (neft--goto-result old-path old-line))
+       (t
+        (goto-char (marker-position neft--query-end)))))))
 
 (defun neft--goto-result (path line)
   "Move point to the result matching PATH and LINE.
@@ -1183,12 +1248,18 @@ row cannot spill into rendered results."
 
 (defun neft--render-message (text)
   "Replace the results area with a single plain-text TEXT message.
-Rebuilds the empty buffer via `neft--render-empty', inserts TEXT, and
-reapplies `neft--protect-results'.  Used for parse errors, protocol
+Clears the results area via `neft--render-empty' -- which preserves an
+existing query row rather than rebuilding it -- inserts TEXT at
+`point-max' inside `save-excursion', and reapplies
+`neft--protect-results'.  Like `neft--render-results' it leaves point
+where the user put it, so a message arriving mid-composition cannot
+pull point out of the query row.  Used for parse errors, protocol
 mismatches, and search failures instead of a normal results render."
   (let ((inhibit-read-only t))
     (neft--render-empty)
-    (insert text "\n")
+    (save-excursion
+      (goto-char (point-max))
+      (insert text "\n"))
     (neft--protect-results)))
 
 (defun neft--stale-binary-error-p (text)

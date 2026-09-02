@@ -1383,6 +1383,77 @@ Return the archive's path."
       (neft--ensure-binary)
       (should installed))))
 
+(ert-deftest neft-render-results-preserves-the-query-row ()
+  "A re-render must not disturb line 1 in any way.
+An input method keeps its un-committed state there as buffer text plus
+markers and overlays, so the row, and everything hanging off it, has to
+survive a render that redraws the results below it."
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-empty)
+    (goto-char (marker-position neft--query-end))
+    (insert "kensaku")
+    (should (equal neft--query "kensaku"))
+    (let* ((query-start (marker-position neft--query-start))
+           (query-end (marker-position neft--query-end))
+           (composing-marker (copy-marker (+ query-start 3)))
+           (composing-overlay (make-overlay (+ query-start 3) query-end)))
+      (overlay-put composing-overlay 'neft-test-composing t)
+      (neft--render-results neft-test--two-file-results)
+      (should (equal (buffer-substring-no-properties
+                      (marker-position neft--query-start)
+                      (marker-position neft--query-end))
+                     "kensaku"))
+      (should (= (marker-position neft--query-start) query-start))
+      (should (= (marker-position neft--query-end) query-end))
+      (should (= (marker-position composing-marker) (+ query-start 3)))
+      (should (eq (overlay-buffer composing-overlay) (current-buffer)))
+      (should (= (overlay-start composing-overlay) (+ query-start 3)))
+      (should (= (overlay-end composing-overlay) query-end))
+      (should (string-match-p "\\`kensaku\n\nalpha" (buffer-string))))
+    (when neft--timer
+      (cancel-timer neft--timer)
+      (setq neft--timer nil))))
+
+(ert-deftest neft-render-message-preserves-the-query-row ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-empty)
+    (goto-char (marker-position neft--query-end))
+    (insert "kensaku")
+    (let ((query-start (marker-position neft--query-start))
+          (query-end (marker-position neft--query-end)))
+      (neft--render-message "Search failed: boom")
+      (should (equal (buffer-substring-no-properties
+                      (marker-position neft--query-start)
+                      (marker-position neft--query-end))
+                     "kensaku"))
+      (should (= (marker-position neft--query-start) query-start))
+      (should (= (marker-position neft--query-end) query-end))
+      (should (string-match-p "Search failed: boom" (buffer-string))))
+    (when neft--timer
+      (cancel-timer neft--timer)
+      (setq neft--timer nil))))
+
+(ert-deftest neft-render-results-does-not-move-point-in-the-query-row ()
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "")
+    (neft--render-empty)
+    (goto-char (marker-position neft--query-end))
+    (insert "kensaku")
+    (goto-char (+ (marker-position neft--query-start) 3))
+    (let ((origin (point)))
+      (neft--render-results neft-test--two-file-results)
+      (should (= (point) origin))
+      (neft--render-message "Search failed: boom")
+      (should (= (point) origin)))
+    (when neft--timer
+      (cancel-timer neft--timer)
+      (setq neft--timer nil))))
+
 (provide 'neft-test)
 
 ;;; neft-test.el ends here

@@ -10,7 +10,8 @@ The Emacs package owns the interactive experience.  It opens a dedicated
 external executable asynchronously with `make-process`, and ignores stale
 process results using a generation counter.  The search buffer disables
 completion-at-point and Emacs 30 completion previews because the query row is a
-purpose-built input field that is redrawn as search results arrive.
+purpose-built input field sitting above an area that is redrawn as search
+results arrive.
 
 The case-mode search label (`Search[i]: ` / `Search[S]: `) is never buffer
 text.  It is drawn as the `before-string` of a zero-length, display-only
@@ -33,6 +34,28 @@ controlled by the Emacs UI; `neft-compact-result-spacing` omits the blank line
 between file results without changing snippets within a file.
 `forward-paragraph` and `backward-paragraph`, commonly bound to `C-<down>` and
 `C-<up>`, are remapped to move by file result instead of by visual paragraph.
+
+## Query Row Lifecycle
+
+The buffer is two regions: the query row (line 1, up to `neft--query-end`) and
+the results area (everything after it).  Only the results area is ever
+redrawn.  `neft--render-empty` builds the query row exactly once per buffer --
+`neft--query-start` at `point-min`, the query text, `neft--query-end` after it
+-- and every later render takes the preserving path guarded by
+`neft--query-row-live-p`: it deletes from `neft--query-end` to `point-max`,
+reinserts the blank separator line, and leaves line 1 alone.
+
+That distinction exists because line 1 is not only text.  An active input
+method keeps un-committed state there -- SKK's henkan markers, Quail's
+`quail-overlay`, mozc's preedit -- as overlays, markers, and text properties
+attached to the very characters a render used to erase and reinsert every
+`neft-debounce-seconds`.  Worse, the erase runs with `inhibit-modification-hooks`
+bound, so the input method was never told its text had disappeared.  For the
+same reason renders never move point: `neft--render-empty` clears inside
+`save-excursion`, `neft--render-results` and `neft--render-message` insert
+inside `save-excursion` at `point-max`, and point is repositioned afterwards
+only when it was *not* in the query row (back onto the same result via
+`neft--goto-result`, or to `neft--query-end`).
 
 By default, `M-x neft` treats the search buffer as a temporary full-window
 session.  It saves the current window configuration before displaying `*neft*`,

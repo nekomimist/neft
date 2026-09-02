@@ -42,6 +42,8 @@ Japanese input can match Japanese text.
 - Full-window search session that restores the previous window layout on quit.
 - Read-only result area, with editing limited to the query text.
 - Query-row editing commands keep the prompt and result separator intact.
+- Input methods work in the query row, including Japanese ones such as SKK,
+  mozc, and the Quail-based methods that ship with Emacs.
 - `C-<down>` and `C-<up>` move between file results.
 - `C-c C-s` toggles case-sensitive searching.
 - Result headings show modified dates, note titles, and tags, preferring
@@ -138,6 +140,14 @@ Run `M-x neft`.
 - `neft-show-file-path-in-echo-area`: show the file path in the echo area when
   point moves over a result.
 - `neft-compact-result-spacing`: omit blank lines between file results.
+
+## Input methods
+
+The query row is ordinary buffer text on line 1, so `C-\` and any input
+method work there: SKK, mozc, and every Quail-based method, Japanese or not.
+A search re-render never rebuilds the query row: it replaces only the results
+below it, leaving the row's text, markers, overlays, and point exactly as the
+input method left them.
 
 ## CLI
 
