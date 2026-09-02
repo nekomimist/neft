@@ -67,6 +67,28 @@ after the composition is committed.  Detection is a list of variable names
 of predicates (`neft-input-method-composing-functions`), which keeps neft free
 of any dependency on -- and any special case for -- a particular input method.
 
+Keys follow the same rule.  Three of them are bound in `neft-mode-map` through
+a `menu-item` `:filter` — a named function, so it byte-compiles — that returns
+nil to leave the key genuinely unbound there and let lookup fall through to the
+input method and then to the global map.
+
+- `g` and `q` use `neft--yield-in-query`, which steps aside whenever point is
+  in the query row, so the letters reach `self-insert-command`.  A command that
+  inserted the character itself would bypass both the input method and
+  `post-self-insert-hook`.
+- `RET` uses `neft--yield-to-input-method`, which steps aside only while point
+  is in the query row *and* `neft--input-method-composing-p` is true, so `RET`
+  reaches the global `newline`.  A keymap-only view of input methods is not
+  enough here: ddskk binds just ASCII 32–126 in `skk-j-mode-map` and implements
+  確定, `skk-egg-like-newline` included, as advice on `newline`, so `RET` has to
+  actually call `newline` for a henkan to be confirmed.  Outside a composition
+  `RET` is `neft-return-dwim` as always.
+
+`DEL`, `C-c C-k`, and `C-c C-s` need no such treatment, since an input method's
+own minor-mode or translation keymap already outranks the major mode map.
+`C-h` is deliberately left bound: falling through would reach `help-command`,
+which is not what anything here wants.
+
 By default, `M-x neft` treats the search buffer as a temporary full-window
 session.  It saves the current window configuration before displaying `*neft*`,
 deletes other windows, and restores the saved configuration once when neft is

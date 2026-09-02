@@ -760,8 +760,14 @@ runtime.  Skips (does not fail) when `bin/neft' has not been built."
     (goto-char (marker-position neft--query-end))
     (should (eq (key-binding (kbd "k")) 'self-insert-command))
     (insert "ki")
-    (call-interactively #'neft-refresh-or-insert)
-    (call-interactively #'neft-quit-or-insert)
+    ;; `g' and `q' are unbound in the query row and reach
+    ;; `self-insert-command' through the global map.
+    (should (eq (key-binding (kbd "g")) 'self-insert-command))
+    (should (eq (key-binding (kbd "q")) 'self-insert-command))
+    (let ((last-command-event ?g))
+      (call-interactively (key-binding (kbd "g"))))
+    (let ((last-command-event ?q))
+      (call-interactively (key-binding (kbd "q"))))
     (should (equal neft--query "kigq"))
     (call-interactively #'neft-delete-backward-char)
     (should (equal neft--query "kig"))
@@ -1516,6 +1522,51 @@ tick after the input method commits its text."
         (should (= searches 1))
         (should (= armed 3)))
       (setq neft--timer nil))))
+
+(ert-deftest neft-query-row-lets-printable-keys-fall-through ()
+  "`g' and `q' must be unbound in the query row and bound below it.
+`key-binding' is used rather than `lookup-key' because only the former
+honours the `menu-item' `:filter' the bindings are built from."
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "needle")
+    (neft--render-results neft-test--two-file-results)
+    (goto-char (marker-position neft--query-end))
+    (should (eq (key-binding (kbd "g")) 'self-insert-command))
+    (should (eq (key-binding (kbd "q")) 'self-insert-command))
+    (goto-char (point-min))
+    (search-forward "alpha")
+    (goto-char (match-beginning 0))
+    (should (eq (key-binding (kbd "g")) 'neft-refresh))
+    (should (eq (key-binding (kbd "q")) 'neft-quit))))
+
+(ert-deftest neft-query-row-hands-return-to-a-composing-input-method ()
+  "RET must reach `newline' while an input method is composing.
+An input method may implement its confirm key as advice on `newline'
+rather than as a keymap entry -- ddskk does exactly that for
+`skk-egg-like-newline' -- so RET has to be unbound in `neft-mode-map'
+for the duration of a composition.  Everywhere else it stays
+`neft-return-dwim'."
+  (with-temp-buffer
+    (neft-mode)
+    (setq neft--query "needle")
+    (neft--render-results neft-test--two-file-results)
+    (let ((neft-input-method-composition-variables '(neft-test--composing))
+          (neft-input-method-composing-functions nil))
+      (goto-char (marker-position neft--query-end))
+      (let ((neft-test--composing nil))
+        (should (eq (key-binding (kbd "RET")) 'neft-return-dwim)))
+      (let ((neft-test--composing t))
+        (should (eq (key-binding (kbd "RET")) 'newline)))
+      ;; The filter also requires point to be in the query row, so a
+      ;; composition elsewhere must not disarm RET over a result.
+      (goto-char (point-min))
+      (search-forward "alpha")
+      (goto-char (match-beginning 0))
+      (let ((neft-test--composing t))
+        (should (eq (key-binding (kbd "RET")) 'neft-return-dwim)))
+      (let ((neft-test--composing nil))
+        (should (eq (key-binding (kbd "RET")) 'neft-return-dwim))))))
 
 (provide 'neft-test)
 

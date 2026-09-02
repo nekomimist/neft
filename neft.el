@@ -573,20 +573,71 @@ display-only, never part of the buffer text, so `point-min' always
 equals the start of the editable query and no command can move point
 in front of it.")
 
+(defun neft--yield-in-query (command)
+  "Return COMMAND unless point is in the query row.
+Used as the `menu-item' `:filter' for the plain-letter bindings in
+`neft-mode-map'.  Returning nil leaves the key genuinely unbound in
+this keymap, so lookup falls through to whatever keymap the active
+input method installed and then to `self-insert-command' in the global
+map.  Binding a command that inserted the character itself would
+bypass both, along with `post-self-insert-hook'."
+  (unless (neft--in-query-p) command))
+
+(defun neft--yield-to-input-method (command)
+  "Return COMMAND unless an input method is composing in the query row.
+Used as the `menu-item' `:filter' for RET in `neft-mode-map'.  When
+point is in the query row and `neft--input-method-composing-p' is
+non-nil, this returns nil, RET is unbound here, and lookup falls
+through to the global `newline'.
+
+That fall-through is the whole point: an input method may implement
+its confirm key as advice on `newline' rather than as a keymap entry.
+ddskk is the concrete case -- it binds only ASCII 32 to 126 in
+`skk-j-mode-map' and implements 確定, including `skk-egg-like-newline',
+by advising `newline' -- so RET has to actually reach `newline' for a
+henkan to be confirmed.
+
+With `skk-egg-like-newline' non-nil the confirmation inserts no
+newline at all; without it the newline that follows is folded into a
+space by `neft--after-change', which keeps the query a single line.
+Either way the edit schedules a search, which `neft--schedule-search'
+releases on the first tick after composition ends.  When nothing is
+composing, RET stays `neft-return-dwim'."
+  (unless (and (neft--in-query-p)
+               (neft--input-method-composing-p))
+    command))
+
 (defvar neft-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'neft-return-dwim)
+    (define-key map (kbd "RET")
+      '(menu-item "" neft-return-dwim :filter neft--yield-to-input-method))
     (define-key map (kbd "DEL") #'neft-delete-backward-char)
     (define-key map (kbd "C-h") #'neft-delete-backward-char)
-    (define-key map (kbd "g") #'neft-refresh-or-insert)
-    (define-key map (kbd "q") #'neft-quit-or-insert)
+    (define-key map (kbd "g")
+      '(menu-item "" neft-refresh :filter neft--yield-in-query))
+    (define-key map (kbd "q")
+      '(menu-item "" neft-quit :filter neft--yield-in-query))
     (define-key map (kbd "C-c C-k") #'neft-clear-query)
     (define-key map (kbd "C-c C-s") #'neft-toggle-case-sensitivity)
     (define-key map [remap kill-line] #'neft-kill-line)
     (define-key map [remap forward-paragraph] #'neft-next-file)
     (define-key map [remap backward-paragraph] #'neft-previous-file)
     map)
-  "Keymap for `neft-mode'.")
+  "Keymap for `neft-mode'.
+Three keys are bound through a `menu-item' `:filter' rather than
+directly, so that they can step aside for the active input method:
+`g' and `q' via `neft--yield-in-query', and RET via
+`neft--yield-to-input-method'.  Each filter documents when and why it
+returns nil.
+
+The remaining bindings need no such treatment.  Where an input method
+does bind one of these keys, its own minor-mode or translation keymap
+already outranks the major mode map; where it does not -- ddskk, for
+one, leaves backspace alone by default -- the neft command is the
+right one to run anyway.  The help key aliased to
+`neft-delete-backward-char' is the one that must stay bound here:
+letting it fall through would reach `help-command', not the input
+method.")
 
 ;;;###autoload
 (define-derived-mode neft-mode fundamental-mode "neft"
@@ -649,20 +700,6 @@ row."
     (user-error "Move to the search row to edit the query"))
    ((> (point) (marker-position neft--query-start))
     (call-interactively #'delete-backward-char))))
-
-(defun neft-refresh-or-insert ()
-  "Insert g in the query row, otherwise refresh results."
-  (interactive)
-  (if (neft--in-query-p)
-      (insert "g")
-    (neft-refresh)))
-
-(defun neft-quit-or-insert ()
-  "Insert q in the query row, otherwise quit the neft window."
-  (interactive)
-  (if (neft--in-query-p)
-      (insert "q")
-    (neft-quit)))
 
 (defun neft-quit ()
   "Quit neft and restore the window layout saved at startup."

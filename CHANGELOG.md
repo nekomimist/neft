@@ -8,6 +8,12 @@
 - Postpone the debounced search while an input method is composing, via the
   new `neft-input-method-composition-variables` and
   `neft-input-method-composing-functions` options.
+- Leave `g` and `q` unbound in the query row so they self-insert through the
+  active input method; they still refresh and quit from the results area.
+  `neft-refresh-or-insert` and `neft-quit-or-insert` are removed.
+- Hand `RET` to the input method while it is composing, so confirm keys
+  implemented as advice on `newline` — such as ddskk's `skk-egg-like-newline`
+  — work in the query row.  `RET` still reruns the search otherwise.
 - Fix automatic binary installation when `neft-binary-directory` uses `~`,
   and prefer the downloaded compatible executable over older copies on `PATH`.
 

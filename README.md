@@ -145,11 +145,30 @@ Run `M-x neft`.
 - `neft-input-method-composing-functions`: extra predicates for the same
   purpose.
 
+## Keys
+
+Inside the `*neft*` buffer:
+
+| Key | In the query row | On a result |
+| --- | --- | --- |
+| Printable characters | inserted into the query, through the active input method | -- |
+| `RET` | confirm the input method's composition if one is in progress, otherwise rerun the search | open the file at the snippet line |
+| `DEL`, `C-h` | delete backward in the query | -- |
+| `g` | inserted as a character | `neft-refresh` |
+| `q` | inserted as a character | `neft-quit` |
+| `C-c C-k` | clear the query | clear the query |
+| `C-c C-s` | toggle case sensitivity | toggle case sensitivity |
+| `C-<down>` / `C-<up>` | move to the next/previous file result | same |
+
+`g` and `q` are deliberately left unbound while point is in the query row, so
+they reach `self-insert-command` -- and the active input method -- like any
+other letter.
+
 ## Input methods
 
 The query row is ordinary buffer text on line 1, so `C-\` and any input
 method work there: SKK, mozc, and every Quail-based method, Japanese or not.
-Two things make that reliable:
+Three things make that reliable:
 
 - A search re-render never rebuilds the query row.  It replaces only the
   results below it, leaving the row's text, markers, overlays, and point
@@ -158,6 +177,13 @@ Two things make that reliable:
   is postponed rather than run on half-composed text.  It is deferred, never
   dropped: the search happens on the first debounce tick after the text is
   committed.
+- `RET` is handed to the input method for as long as it is composing, and only
+  reruns the search otherwise.  This matters because an input method may
+  implement its confirm key as advice on `newline` instead of as a keybinding:
+  ddskk does, which is how `skk-egg-like-newline` works, so `RET` has to reach
+  `newline` for a henkan to be confirmed.  With `skk-egg-like-newline` set,
+  confirming inserts no newline; without it, the newline that follows is folded
+  into a space, as it is for any other multi-line input.
 
 Composition is detected without loading, or even requiring, any input-method
 package:
