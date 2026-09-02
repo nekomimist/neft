@@ -225,9 +225,9 @@ a literal `\:work:`.
 
 ```sh
 $ neft version
-neft v0.1.0 (protocol 2)
+neft v0.2.0 (protocol 2)
 $ neft version --format=json
-{"version":"v0.1.0","protocol":2}
+{"version":"v0.2.0","protocol":2}
 ```
 
 ## Compatibility

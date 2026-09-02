@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: MIT
 
 ;; Author: nekomimist <nekomist@gmail.com>
-;; Version: 0.1.0
+;; Version: 0.2.0
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: convenience, outlines, files
 ;; URL: https://github.com/nekomimist/neft
@@ -239,7 +239,7 @@ with a prompt to rebuild the executable.")
 (defconst neft--source-file (or load-file-name buffer-file-name)
   "Path to this file, used to read the package version header.")
 
-(defconst neft--package-version-fallback "0.1.0"
+(defconst neft--package-version-fallback "0.2.0"
   "Package version used when the `Version:' header cannot be read.")
 
 (defvar neft--package-version-cache nil
@@ -258,7 +258,7 @@ read, `neft--package-version-fallback' is used instead."
                 neft--package-version-fallback))))
 
 (defun neft--release-tag ()
-  "Return the git release tag for this package's version, such as \"v0.1.0\"."
+  "Return the git release tag for this package's version, such as \"v0.2.0\"."
   (concat "v" (neft--package-version)))
 
 (defun neft--platform-slug ()
@@ -283,7 +283,7 @@ prebuilt executable."
 
 (defun neft--asset-basename ()
   "Return the base name of the neft release asset for this platform.
-The name has no extension, for example \"neft-v0.1.0-linux-amd64\"."
+The name has no extension, for example \"neft-v0.2.0-linux-amd64\"."
   (format "neft-%s-%s" (neft--release-tag) (neft--platform-slug)))
 
 (defun neft--asset-url (&optional suffix)
