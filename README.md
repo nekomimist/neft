@@ -58,17 +58,17 @@ Japanese input can match Japanese text.
 - Japanese migemo search handled by the external executable.
 - Real-time result updates and match highlighting.
 - Compact snippets when many files match, richer snippets when results narrow.
-- Automatic download of a prebuilt search executable on Linux amd64/arm64.
+- Automatic download of a prebuilt search executable for Linux and Windows (amd64/arm64).
 
 ## Installation
 
 neft needs both `neft.el` and its companion `neft` search executable.  There
 are two ways to get the executable.
 
-### Prebuilt binary (Linux x86_64 / arm64)
+### Prebuilt binary (Linux and Windows)
 
-Prebuilt executables are published for Linux amd64 and arm64 only; other
-platforms must build from source (see below).
+The release workflow builds Linux and Windows binaries for amd64 and arm64.
+For a checkout newer than the latest Windows release, build from source.
 
 1. Add `neft.el` to your `load-path` and `(require 'neft)`.
 2. Run `M-x neft`.  If no compatible executable is found, neft prompts to
@@ -84,7 +84,7 @@ absolute `neft-program` remains an explicit override.
 
 ### Build from source
 
-Building from source is required on macOS, Windows, and CPU architectures
+Building from source is required on macOS and CPU architectures
 other than amd64/arm64, and is the usual path for development:
 
 ```sh
@@ -95,6 +95,41 @@ Then point `neft-program` at the built executable:
 
 ```elisp
 (setq neft-program "/path/to/neft/bin/neft")
+```
+
+### Windows drives and WSL
+
+In WSL, run `M-x neft-install-binary` to install the backend for your current
+roots. Once it is installed, the command offers to install the other build.
+With no roots configured, it installs Linux first and offers Windows.
+The additional prompt appears when `neft-wsl-windows-program` is enabled.
+Automatic downloads during search install only the required backend.
+
+The Windows executable goes into `%LOCALAPPDATA%/neft/bin` using Windows `cmd.exe`
+to locate the directory. Alternatively set
+`neft-wsl-binary-directory` to a WSL path on a Windows drive.
+
+With the default `neft-program`, WSL Emacs selects the Windows backend when
+every root maps to a Windows drive via `wslpath`. Linux and mixed root sets
+use the Linux executable. An absolute `neft-program` keeps the native override.
+Set `neft-wsl-windows-program` to nil to always search from Linux.
+
+For a source build, run `make build-windows` to build `bin/neft.exe`. The default
+architecture matches the Go host. Use `make build-windows WINDOWS_ARCH=arm64`
+to target Windows on ARM. Copy the exe to a Windows drive for faster startup.
+
+For example, after copying it to `C:/Tools/neft/neft.exe`, configure WSL Emacs:
+
+```elisp
+(setq neft-directories '("/mnt/c/Users/alex/OneDrive/org")
+      neft-wsl-windows-program "/mnt/c/Tools/neft/neft.exe")
+```
+
+In native Windows Emacs, use Windows paths directly:
+
+```elisp
+(setq neft-directories '("C:/Users/alex/OneDrive/org")
+      neft-program "C:/Tools/neft/neft.exe")
 ```
 
 ### Configuring Emacs
@@ -225,9 +260,9 @@ a literal `\:work:`.
 
 ```sh
 $ neft version
-neft v0.2.0 (protocol 2)
+neft dev (protocol 2)
 $ neft version --format=json
-{"version":"v0.2.0","protocol":2}
+{"version":"dev","protocol":2,"args_stdin":true}
 ```
 
 ## Compatibility
@@ -263,11 +298,9 @@ must bump that header and push a matching `vX.Y.Z` tag together; otherwise
    `## X.Y.Z - YYYY-MM-DD` heading.
 3. Commit the changes.
 4. Tag and push: `git tag vX.Y.Z && git push --tags`.
-5. Verify the `release` GitHub Actions workflow published four assets on the
-   new release: `neft-vX.Y.Z-linux-amd64.tar.gz`,
-   `neft-vX.Y.Z-linux-amd64.tar.gz.sha256`,
-   `neft-vX.Y.Z-linux-arm64.tar.gz`, and
-   `neft-vX.Y.Z-linux-arm64.tar.gz.sha256`.
+5. Verify that the release includes the four
+   `neft-vX.Y.Z-<linux|windows>-<amd64|arm64>.tar.gz` archives and their
+   matching `.sha256` files.
 
 ## License
 

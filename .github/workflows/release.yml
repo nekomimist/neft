@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
+        goos: [linux, windows]
         goarch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
@@ -21,21 +22,23 @@ jobs:
           go-version-file: go.mod
       - name: Build release archive
         env:
-          GOOS: linux
+          GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
           set -euo pipefail
-          NAME="neft-${GITHUB_REF_NAME}-linux-${GOARCH}"
+          NAME="neft-${GITHUB_REF_NAME}-${GOOS}-${GOARCH}"
+          binary=neft
+          if [[ "${GOOS}" == windows ]]; then binary=neft.exe; fi
           mkdir -p "dist/${NAME}"
           go build -buildvcs=false \
             -ldflags "-s -w -X github.com/nekomimist/neft/internal/version.Version=${GITHUB_REF_NAME}" \
-            -o "dist/${NAME}/neft" ./cmd/neft
-          tar -czf "${NAME}.tar.gz" -C "dist/${NAME}" neft
+            -o "dist/${NAME}/${binary}" ./cmd/neft
+          tar -czf "${NAME}.tar.gz" -C "dist/${NAME}" "${binary}"
           sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: release-linux-${{ matrix.goarch }}
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             neft-*.tar.gz
             neft-*.tar.gz.sha256
@@ -58,8 +61,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(artifacts/neft-*.tar.gz artifacts/neft-*.tar.gz.sha256)
-          if [ "${#files[@]}" -ne 4 ]; then
-            echo "expected 4 release assets, found ${#files[@]}: ${files[*]}" >&2
+          if [ "${#files[@]}" -ne 8 ]; then
+            echo "expected 8 release assets, found ${#files[@]}: ${files[*]}" >&2
             exit 1
           fi
           gh release create "${GITHUB_REF_NAME}" \

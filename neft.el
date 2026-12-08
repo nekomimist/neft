@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: MIT
 
 ;; Author: nekomimist <nekomist@gmail.com>
-;; Version: 0.2.0
+;; Version: 0.3.0
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: convenience, outlines, files
 ;; URL: https://github.com/nekomimist/neft
@@ -17,7 +17,7 @@
 ;; executable, which walks `neft-directories' and streams back JSON
 ;; results; neft.el only renders that response and manages the query UI.
 ;;
-;; The executable is obtained one of two ways: on Linux, `M-x
+;; The executable is obtained one of two ways: on Linux and Windows, `M-x
 ;; neft-install-binary' downloads a prebuilt binary for your platform, or
 ;; offers to do so automatically depending on `neft-auto-download-binary';
 ;; on any platform, "make build" in the project checkout builds it from
@@ -81,6 +81,20 @@ Extensions may be written with or without a leading dot."
 (defcustom neft-binary-directory (locate-user-emacs-file "neft/bin/")
   "Directory where a downloaded neft executable is installed."
   :type 'directory
+  :group 'neft)
+
+(defcustom neft-wsl-windows-program "neft.exe"
+  "Windows executable for WSL searches confined to Windows drives.
+Use a WSL path for an absolute override.  Set to nil to use the Linux
+executable for every search.  An absolute `neft-program' also pins
+searches to the configured native executable."
+  :type '(choice (const :tag "Use Linux executable" nil) file)
+  :group 'neft)
+
+(defcustom neft-wsl-binary-directory nil
+  "WSL directory for the downloaded Windows executable.
+By default use the Windows user's LocalAppData/neft/bin directory."
+  :type '(choice (const :tag "Windows LocalAppData" nil) directory)
   :group 'neft)
 
 (defcustom neft-auto-download-binary 'ask
@@ -239,7 +253,7 @@ with a prompt to rebuild the executable.")
 (defconst neft--source-file (or load-file-name buffer-file-name)
   "Path to this file, used to read the package version header.")
 
-(defconst neft--package-version-fallback "0.2.0"
+(defconst neft--package-version-fallback "0.3.0"
   "Package version used when the `Version:' header cannot be read.")
 
 (defvar neft--package-version-cache nil
@@ -258,17 +272,74 @@ read, `neft--package-version-fallback' is used instead."
                 neft--package-version-fallback))))
 
 (defun neft--release-tag ()
-  "Return the git release tag for this package's version, such as \"v0.2.0\"."
+  "Return the git release tag for this package's version, such as \"v0.3.0\"."
   (concat "v" (neft--package-version)))
 
-(defun neft--platform-slug ()
+(defvar neft--wsl-roots nil
+  "Pairs of WSL root paths and their Windows equivalents for this request.")
+
+(defun neft--command-line (program &rest args)
+  "Run PROGRAM with ARGS and return its output without the final newline."
+  (with-temp-buffer
+    (when (eql 0 (apply #'call-process program nil (list t nil) nil args))
+      (string-trim-right (buffer-string) "[\r\n]+"))))
+
+(defconst neft--wsl-p
+  (and (eq system-type 'gnu/linux)
+       (or (getenv "WSL_DISTRO_NAME")
+           (ignore-errors
+             (with-temp-buffer
+               (insert-file-contents "/proc/sys/kernel/osrelease")
+               (string-match-p "microsoft" (downcase (buffer-string)))))))
+  "Non-nil when Emacs runs under Windows Subsystem for Linux.")
+
+(defun neft--wsl-root-map ()
+  "Translate all search roots if this search can use the WSL Windows backend."
+  (when (and neft--wsl-p
+             (eq system-type 'gnu/linux)
+             neft-wsl-windows-program
+             (not (file-name-absolute-p neft-program))
+             (executable-find "wslpath"))
+    (catch 'native
+      (mapcar (lambda (dir)
+                (let* ((root (directory-file-name (expand-file-name dir)))
+                       (win (unless (file-remote-p root)
+                              (neft--command-line "wslpath" "-m" root))))
+                  (unless (and win (string-match-p "\\`[A-Za-z]:/" win))
+                    (throw 'native nil))
+                  (cons root win)))
+              neft-directories))))
+
+(defun neft--local-result-path (path roots)
+  "Map Windows PATH back to its WSL spelling using request ROOTS."
+  (let ((name (subst-char-in-string ?\\ ?/ path)))
+    (or (cl-loop for (local . win) in roots
+                 for prefix = (file-name-as-directory win)
+                 when (equal name win) return local
+                 when (string-prefix-p prefix name)
+                 return (concat (file-name-as-directory local)
+                                (substring name (length prefix))))
+        path)))
+
+(defun neft--binary-system ()
+  "Return the operating system of the selected search executable."
+  (if neft--wsl-roots 'windows-nt system-type))
+
+(cl-defun neft--binary-name (&optional (system (neft--binary-system)))
+  "Return the executable filename for SYSTEM."
+  (if (eq system 'windows-nt) "neft.exe" "neft"))
+
+(defun neft--platform-slug (&optional system)
   "Return the platform slug for prebuilt neft downloads, such as \"linux-amd64\".
+SYSTEM defaults to the operating system of the selected search executable.
 Signal a `user-error' naming `system-type' and `system-configuration'
 and pointing at building from source with \"make build\" when either
 the operating system or the CPU architecture has no published
 prebuilt executable."
-  (let* ((os (cond
-              ((memq system-type '(gnu/linux gnu gnu/kfreebsd)) "linux")
+  (let* ((system (or system (neft--binary-system)))
+         (os (cond
+              ((eq system 'windows-nt) "windows")
+              ((memq system '(gnu/linux gnu gnu/kfreebsd)) "linux")
               (t nil)))
          (raw-arch (car (split-string system-configuration "-")))
          (arch (cond
@@ -278,22 +349,23 @@ prebuilt executable."
     (unless (and os arch)
       (user-error
        "No prebuilt neft executable for system-type `%s' / system-configuration `%s'; build from source with `make build'"
-       system-type system-configuration))
+       system system-configuration))
     (format "%s-%s" os arch)))
 
-(defun neft--asset-basename ()
-  "Return the base name of the neft release asset for this platform.
-The name has no extension, for example \"neft-v0.2.0-linux-amd64\"."
-  (format "neft-%s-%s" (neft--release-tag) (neft--platform-slug)))
+(defun neft--asset-basename (&optional system)
+  "Return the base name of the neft release asset for SYSTEM or the search backend.
+The name has no extension, for example \"neft-v0.3.0-linux-amd64\"."
+  (format "neft-%s-%s" (neft--release-tag) (neft--platform-slug system)))
 
-(defun neft--asset-url (&optional suffix)
+(defun neft--asset-url (&optional suffix asset)
   "Return the download URL for the current platform's release asset.
+ASSET defaults to the base name for the selected search backend.
 SUFFIX, when non-nil, is appended to the URL, for example \".sha256\"
 to fetch the checksum file instead of the tarball itself."
   (format "%s%s/%s.tar.gz%s"
           neft-download-base-url
           (neft--release-tag)
-          (neft--asset-basename)
+          (or asset (neft--asset-basename))
           (or suffix "")))
 
 (defvar neft--version-probe-cache (make-hash-table :test 'equal)
@@ -332,38 +404,74 @@ incompatible executable is not reprobed on every call.  See
 (defun neft--probe-compatible-p (probe)
   "Return non-nil when PROBE reports this package's expected protocol.
 PROBE is a parsed `version --format=json' result, or nil."
-  (eql (alist-get 'protocol probe) neft--protocol-version))
+  (and (eql (alist-get 'protocol probe) neft--protocol-version)
+       (or (not (eq system-type 'windows-nt))
+           (alist-get 'args_stdin probe))))
 
-(defun neft--binary-directory-path ()
-  "Return `neft-binary-directory' as an absolute directory name."
-  (file-name-as-directory (expand-file-name neft-binary-directory)))
+(defvar neft--wsl-install-directory-cache nil
+  "Cached default WSL path for installing the Windows executable.")
+
+(defun neft--wsl-install-directory ()
+  "Return the Windows install directory as a WSL path, when available."
+  (or neft-wsl-binary-directory
+      neft--wsl-install-directory-cache
+      (when-let* ((cmd (or (executable-find "cmd.exe")
+                            (when-let* ((path (neft--command-line
+                                               "wslpath" "-u" "C:/Windows/System32/cmd.exe")))
+                              (and (file-executable-p path) path))))
+                  (default-directory (file-name-directory cmd))
+                  (win (let ((coding-system-for-read 'utf-16le))
+                         (string-remove-prefix
+                          "LOCALAPPDATA="
+                          (or (neft--command-line cmd "/d" "/u" "/c" "set LOCALAPPDATA") ""))))
+                  ((string-match-p "\\`[A-Za-z]:" win))
+                  (local (neft--command-line "wslpath" "-u" win)))
+        (setq neft--wsl-install-directory-cache (expand-file-name "neft/bin" local)))))
+
+(cl-defun neft--binary-directory-path (&optional (system (neft--binary-system)))
+  "Return the absolute install directory for SYSTEM, if known."
+  (when-let* ((dir (if (and (eq system 'windows-nt) (eq system-type 'gnu/linux))
+                       (neft--wsl-install-directory)
+                     neft-binary-directory)))
+    (file-name-as-directory (expand-file-name dir))))
 
 (defun neft--downloaded-binary-path ()
-  "Return the absolute path of the downloaded neft executable."
-  (expand-file-name "neft" (neft--binary-directory-path)))
+  "Return the expected downloaded executable path, if known."
+  (when-let* ((dir (neft--binary-directory-path)))
+    (expand-file-name (neft--binary-name) dir)))
+
+(defun neft--configured-program ()
+  "Return the configured program for this search."
+  (if neft--wsl-roots neft-wsl-windows-program neft-program))
 
 (defun neft--resolve-program ()
   "Return the neft executable to run, or nil when none is available."
-  (or (and (file-name-absolute-p neft-program)
-           (file-executable-p neft-program)
-           neft-program)
-      (let ((downloaded (neft--downloaded-binary-path)))
-        (and (file-executable-p downloaded) downloaded))
-      (executable-find neft-program)))
+  (let ((program (neft--configured-program)))
+    (or (and (file-name-absolute-p program)
+             (file-executable-p program)
+             program)
+        (when-let* ((downloaded (neft--downloaded-binary-path)))
+          (and (file-executable-p downloaded) downloaded))
+        (executable-find program))))
 
 (defun neft--using-downloaded-binary-p ()
   "Return non-nil when the resolved neft executable is a downloaded copy.
 \"Downloaded\" means the executable resolved by `neft--resolve-program'
 lives inside `neft-binary-directory'."
   (let ((resolved (neft--resolve-program)))
-    (and resolved
-         (file-in-directory-p resolved (neft--binary-directory-path)))))
+    (when-let* ((dir (neft--binary-directory-path)))
+      (and resolved (file-in-directory-p resolved dir)))))
 
 (defun neft--rebuild-hint ()
   "Return guidance shown when the neft executable appears to be stale."
   (if (neft--using-downloaded-binary-p)
       "Run `M-x neft-install-binary' to fetch a matching build."
-    "Rebuild the executable (make build) and check `neft-program'."))
+    (cond
+     (neft--wsl-roots
+      "Rebuild with make build-windows and check `neft-wsl-windows-program'.")
+     ((eq system-type 'windows-nt)
+      "Rebuild neft.exe with make build-windows in WSL and check `neft-program'.")
+     (t "Rebuild the executable (make build) and check `neft-program'."))))
 
 (defun neft--download-file (url dest)
   "Download URL and write its response body to DEST.
@@ -385,7 +493,8 @@ side-effect-focused so tests can stub it out."
           (goto-char (point-min))
           (unless (re-search-forward "\r?\n\r?\n" nil t)
             (user-error "Could not find the end of HTTP headers for %s" url))
-          (write-region (point) (point-max) dest nil 'silent))
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region (point) (point-max) dest nil 'silent)))
       (kill-buffer buffer))))
 
 (defun neft--parse-sha256-file (text)
@@ -405,8 +514,8 @@ digests when they differ."
       (user-error "Checksum mismatch for %s: expected %s, got %s"
                   file expected actual))))
 
-(defun neft--extract-tarball (archive dest-dir)
-  "Extract the neft executable from ARCHIVE into DEST-DIR.
+(cl-defun neft--extract-tarball (archive dest-dir &optional (binary (neft--binary-name)))
+  "Extract BINARY from ARCHIVE into DEST-DIR.
 Return the path to the extracted executable.  Signal a `user-error'
 when the \"tar\" program is not found on the variable `exec-path' or
 extraction fails."
@@ -417,10 +526,11 @@ extraction fails."
         (dest-dir (file-name-as-directory (expand-file-name dest-dir))))
     (make-directory dest-dir t)
     (with-temp-buffer
-      (let ((status (call-process "tar" nil t nil "-xzf" archive "-C" dest-dir "neft")))
+      (let ((status (call-process "tar" nil t nil "-xzf" archive
+                                  "-C" dest-dir binary)))
         (unless (eql status 0)
           (user-error "Failed to extract %s:\n%s" archive (buffer-string))))
-      (let ((bin (expand-file-name "neft" dest-dir)))
+      (let ((bin (expand-file-name binary dest-dir)))
         (set-file-modes bin #o755)
         bin))))
 
@@ -429,23 +539,18 @@ extraction fails."
 Used by `neft--ensure-binary' to avoid re-probing an executable that
 was already found compatible earlier in the session.")
 
-;;;###autoload
-(defun neft-install-binary ()
-  "Download and install a prebuilt neft executable for this platform.
-The executable is downloaded from `neft-download-base-url', verified
-against its published SHA-256 checksum, and extracted into
-`neft-binary-directory'."
-  (interactive)
-  (neft--platform-slug)
-  (let ((tmp (make-temp-file "neft-download" t))
-        (asset (neft--asset-basename))
-        (dest-dir (neft--binary-directory-path)))
+(defun neft--install-for-system (system)
+  "Download, verify, and install the neft release for SYSTEM."
+  (let* ((asset (neft--asset-basename system))
+         (dest-dir (or (neft--binary-directory-path system)
+                       (user-error "Set `neft-wsl-binary-directory' to a Windows drive directory")))
+         (tmp (make-temp-file "neft-download" t)))
     (unwind-protect
         (let ((archive (expand-file-name (concat asset ".tar.gz") tmp))
               (checksum-file (expand-file-name (concat asset ".tar.gz.sha256") tmp)))
           (message "neft: downloading %s..." asset)
-          (neft--download-file (neft--asset-url) archive)
-          (neft--download-file (neft--asset-url ".sha256") checksum-file)
+          (neft--download-file (neft--asset-url nil asset) archive)
+          (neft--download-file (neft--asset-url ".sha256" asset) checksum-file)
           (neft--verify-checksum
            archive
            (neft--parse-sha256-file
@@ -453,13 +558,26 @@ against its published SHA-256 checksum, and extracted into
               (insert-file-contents checksum-file)
               (buffer-string))))
           (make-directory dest-dir t)
-          (neft--extract-tarball archive dest-dir)
+          (neft--extract-tarball archive dest-dir (neft--binary-name system))
           (neft--clear-version-probe-cache)
           (clrhash neft--binary-verified)
-          (message
-           "neft: installed %s to %s; it now takes precedence over `neft' on PATH.  Remove older PATH copies if you no longer need them."
-           asset dest-dir))
+          (message "neft: installed %s in %s" asset dest-dir))
       (delete-directory tmp t))))
+
+;;;###autoload
+(defun neft-install-binary (&optional offer-companion)
+  "Download and install the neft executable for the current search roots.
+With OFFER-COMPANION, offer to install the other executable on WSL when
+`neft-wsl-windows-program' is enabled.  Interactive calls set this flag."
+  (interactive (list t))
+  (let ((system (if (neft--wsl-root-map) 'windows-nt system-type)))
+    (neft--install-for-system system)
+    (when (and offer-companion neft--wsl-p neft-wsl-windows-program)
+      (let ((other (if (eq system 'windows-nt) 'gnu/linux 'windows-nt)))
+        (when (y-or-n-p (format "Also install the %s executable (%s)? "
+                                (if (eq other 'windows-nt) "Windows" "Linux")
+                                (neft--binary-name other)))
+          (neft--install-for-system other))))))
 
 (defun neft--warn-incompatible-binary (resolved probe)
   "Report why RESOLVED cannot be used as the neft executable.
@@ -474,6 +592,10 @@ nil when the probe failed or RESOLVED itself is nil.  This only calls
     ((null probe)
      (format "found `%s' but it did not respond to `version --format=json'."
              resolved))
+    ((and (eq system-type 'windows-nt)
+          (eql (alist-get 'protocol probe) neft--protocol-version)
+          (not (alist-get 'args_stdin probe)))
+     (format "%s needs rebuilding for Windows UTF-8 search input." resolved))
     (t
      (format "found `%s' reporting protocol %s, but this package needs protocol %d."
              resolved (or (alist-get 'protocol probe) "missing")
@@ -682,8 +804,9 @@ row."
 (defun neft-refresh ()
   "Run a neft search for the current query."
   (interactive)
-  (neft--ensure-binary)
-  (neft--start-search))
+  (let ((neft--wsl-roots (neft--wsl-root-map)))
+    (neft--ensure-binary)
+    (neft--start-search)))
 
 (defun neft-return-dwim ()
   "Refresh from the query row or open the result at point."
@@ -920,7 +1043,10 @@ read back."
   (cl-incf neft--generation)
   (neft--kill-process)
   (let* ((generation neft--generation)
+         (neft--wsl-roots (or neft--wsl-roots (neft--wsl-root-map)))
          (args (neft--process-args neft--query))
+         (program (or (neft--resolve-program)
+                      (user-error "Could not find %s" (neft--configured-program))))
          (stderr (make-pipe-process
                   :name "neft-stderr"
                   :buffer nil
@@ -933,16 +1059,25 @@ read back."
           (make-process
            :name "neft"
            :buffer nil
-           :command (cons (or (neft--resolve-program) neft-program) args)
+           :connection-type 'pipe
+           :command (cons program
+                          (if (eq system-type 'windows-nt)
+                              '("search" "--args-stdin")
+                            args))
            :noquery t
            :coding 'utf-8
            :filter #'neft--process-filter
            :sentinel #'neft--process-sentinel
            :stderr stderr))
+    (process-put neft--process 'neft-wsl-roots neft--wsl-roots)
     (process-put neft--process 'neft-buffer (current-buffer))
     (process-put neft--process 'neft-generation generation)
     (process-put neft--process 'neft-output nil)
-    (process-put neft--process 'neft-stderr stderr)))
+    (process-put neft--process 'neft-stderr stderr)
+    ;; Windows Emacs 30 uses CreateProcessA, which can corrupt Unicode argv.
+    (when (eq system-type 'windows-nt)
+      (process-send-string neft--process (json-encode (vconcat (cdr args))))
+      (process-send-eof neft--process))))
 
 (defun neft--kill-process ()
   "Terminate the search process in `neft--process' and its stderr pipe.
@@ -993,7 +1128,8 @@ otherwise drains stderr and renders both streams via
             (if (= status 0)
                 (progn
                   (neft--delete-stderr-process process)
-                  (neft--handle-output output))
+                  (let ((neft--wsl-roots (process-get process 'neft-wsl-roots)))
+                    (neft--handle-output output)))
               (neft--render-error
                event
                (string-join
@@ -1048,8 +1184,9 @@ Encodes the current values of `neft-recursive', `neft-case-sensitive',
                             ((not (string-empty-p extension))))
                   (list (format "--extension=%s" extension))))
               neft-file-extensions)
-   (cl-mapcan (lambda (dir) (list (format "--root=%s" (expand-file-name dir))))
-              neft-directories)))
+   (mapcar (lambda (root) (concat "--root=" root))
+           (if neft--wsl-roots (mapcar #'cdr neft--wsl-roots)
+             (mapcar #'expand-file-name neft-directories)))))
 
 (defun neft--handle-output (output)
   "Parse OUTPUT as a search response and render it.
@@ -1072,6 +1209,11 @@ mismatch renders a protocol-mismatch message instead."
       (let ((protocol (alist-get 'protocol result)))
         (if (eql protocol neft--protocol-version)
             (progn
+              (when neft--wsl-roots
+                (dolist (file (alist-get 'files result))
+                  (setf (alist-get 'path file)
+                        (neft--local-result-path (alist-get 'path file)
+                                                 neft--wsl-roots))))
               (setq neft--results result)
               (neft--render-results result))
           (neft--render-message

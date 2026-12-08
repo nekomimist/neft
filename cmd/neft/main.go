@@ -11,11 +11,12 @@ import (
 	"github.com/nekomimist/neft/internal/version"
 )
 
-const usage = "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json\n       neft version [--format=text|json]"
+const usage = "usage: neft search --query QUERY --root DIR [--root DIR...] [--extension EXT...] [--case-sensitive=true|false] [--use-org-title=true|false] --format json\n       neft search --args-stdin\n       neft version [--format=text|json]"
 
 type versionOutput struct {
-	Version  string `json:"version"`
-	Protocol int    `json:"protocol"`
+	Version   string `json:"version"`
+	Protocol  int    `json:"protocol"`
+	ArgsStdin bool   `json:"args_stdin"`
 }
 
 type repeatedFlags []string
@@ -45,7 +46,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch args[0] {
 	case "search":
-		err = runSearch(args[1:], stdout, stderr)
+		searchArgs := args[1:]
+		if len(searchArgs) == 1 && searchArgs[0] == "--args-stdin" {
+			if err := json.NewDecoder(os.Stdin).Decode(&searchArgs); err != nil {
+				fmt.Fprintf(stderr, "invalid search arguments on stdin: %v\n", err)
+				return 1
+			}
+		}
+		err = runSearch(searchArgs, stdout, stderr)
 	case "version":
 		err = runVersion(args[1:], stdout, stderr)
 	default:
@@ -138,8 +146,9 @@ func runVersion(args []string, stdout, stderr io.Writer) error {
 		enc := json.NewEncoder(stdout)
 		enc.SetEscapeHTML(false)
 		return enc.Encode(versionOutput{
-			Version:  version.Version,
-			Protocol: search.ProtocolVersion,
+			Version:   version.Version,
+			Protocol:  search.ProtocolVersion,
+			ArgsStdin: true,
 		})
 	default:
 		return fmt.Errorf("unsupported format: %s", format)

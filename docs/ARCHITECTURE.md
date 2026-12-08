@@ -191,7 +191,7 @@ Three separate version-ish values exist, and each governs a different thing:
   field semantics change; that rule is not repeated here.
 - `neft.el`'s `;; Version:` header: the package version, read via `lm-header`
   in `neft--package-version`.  It drives which release asset
-  `neft-install-binary` downloads (`neft-<tag>-linux-<arch>.tar.gz`, where
+  `neft-install-binary` downloads (`neft-<tag>-<os>-<arch>.tar.gz`, where
   `<tag>` is `v` followed by this header), so it must be bumped, and a
   matching `vX.Y.Z` tag pushed, on every release — including releases that
   only touch Go code — or the download points at a release that was never
@@ -234,6 +234,31 @@ install path — unreachable URL, bad HTTP status, missing tar program,
 checksum mismatch, extraction failure, unsupported platform — signals
 `user-error`, so the user sees a plain echo-area message instead of a
 backtrace.
+
+## Windows search processes
+
+Native Windows Emacs resolves and installs `neft.exe`. WSL Emacs asks
+`wslpath -m` to translate the expanded roots and selects the Windows
+backend when every translation is drive-qualified. A Linux or mixed root
+set uses one Linux process so ordering, deduplication and truncation
+continue to apply across the entire search. An absolute `neft-program`
+pins the native backend. WSL Windows searches resolve
+`neft-wsl-windows-program` and use a separate install directory on a
+Windows drive to reduce executable startup time. In WSL, an interactive
+`neft-install-binary` installs the selected backend first. When the Windows
+backend is enabled, it offers to install the other build. Each installation
+uses its target OS to select the release archive, member and destination.
+Automatic installation during refresh requests only the selected backend.
+
+Each interop search process carries its root mapping alongside its generation.
+After protocol validation, the sentinel uses those roots to convert result
+paths to their WSL spellings before rendering and navigation. This handles
+directory roots and individual file roots without spawning a process per
+result. Native Windows Emacs sends the search flags as a UTF-8 JSON string array
+on stdin to `neft search --args-stdin`. This preserves Unicode paths and
+queries across the Windows process boundary. The version probe checks the
+additive `args_stdin` capability on native Windows. WSL and Linux continue
+to use argv and can still use existing protocol-2 binaries.
 
 ## Result Density
 

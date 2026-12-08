@@ -1,4 +1,4 @@
-.PHONY: test test-go test-el lint build clean
+.PHONY: test test-go test-el lint build build-windows clean
 
 EMACS ?= emacs
 GO ?= go
@@ -39,6 +39,11 @@ lint:
 	if [ $$status -gt 1 ]; then \
 	  echo "package-lint failed to run (exit $$status)" >&2; exit 1; \
 	fi
+
+WINDOWS_ARCH ?= $(shell $(GO) env GOHOSTARCH)
+
+build-windows:
+	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) $(GO) build -buildvcs=false -ldflags "-X github.com/nekomimist/neft/internal/version.Version=$(VERSION)" -o bin/neft.exe ./cmd/neft
 
 build:
 	$(GO) build -buildvcs=false -ldflags "-X github.com/nekomimist/neft/internal/version.Version=$(VERSION)" -o bin/neft ./cmd/neft

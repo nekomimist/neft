@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-08
+
+- Offer to install both Linux and Windows executables when running
+  `M-x neft-install-binary` in WSL.
+- Search Windows-drive roots from WSL Emacs with a Windows executable.
+  Linux and mixed roots continue to use the native executable.
+- Support native Windows Emacs, cross-building with `make build-windows`,
+  and Windows amd64/arm64 archives in the release workflow.
+
 ## 0.2.0 - 2026-09-02
 
 - Fix input methods in the query row: a re-render no longer rebuilds line 1,

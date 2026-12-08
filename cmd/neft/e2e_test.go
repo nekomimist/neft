@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -50,6 +51,9 @@ func e2eBinary(t *testing.T) string {
 		}
 		e2eBinaryDir = dir
 		path := filepath.Join(dir, "neft")
+		if runtime.GOOS == "windows" {
+			path += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-o", path, ".")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -245,5 +249,28 @@ func TestE2EMaxFilesTruncatesEmptyQueryResults(t *testing.T) {
 	}
 	if !result.Truncated {
 		t.Fatal("truncated = false, want true")
+	}
+}
+
+func TestSearchArgsStdin(t *testing.T) {
+	root := t.TempDir()
+	note := filepath.Join(root, "資料 notes.org")
+	writeFile(t, note, "検索 🐈\n")
+	flags, err := json.Marshal(e2eArgs("検索 🐈", []string{root})[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(e2eBinary(t), "search", "--args-stdin")
+	cmd.Stdin = bytes.NewReader(flags)
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result search.Result
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || result.Files[0].Path != note {
+		t.Fatalf("unexpected stdin search result: %+v", result)
 	}
 }
