@@ -1126,6 +1126,7 @@ runtime.  Skips (does not fail) when `bin/neft' has not been built."
   (with-temp-buffer
     (neft-mode)
     (let ((neft-directories '("/tmp"))
+          (neft-program (executable-find "sleep"))
           (started-generations nil))
       (let ((original-make-process (symbol-function 'make-process)))
         (cl-letf (((symbol-function 'make-process)
